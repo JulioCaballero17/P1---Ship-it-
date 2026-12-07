@@ -138,7 +138,7 @@ Si hay algo ambiguo, toma tú una decisión razonable y explícame por qué la h
 
 ### Qué tuve que arreglar a mano
 
-TODO (Julio): rellenar después de probarlo en mi Mac.
+Nada en el código: el Dockerfile y la API funcionaron a la primera en mi Mac (`docker build` + `docker run`). Lo único fue que Docker Desktop se quedó colgado al abrirlo y tuve que forzar su cierre antes de poder construir la imagen.
 
 ### Cómo lo he verificado
 
