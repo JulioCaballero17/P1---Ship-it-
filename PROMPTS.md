@@ -1266,7 +1266,7 @@ Si hay algo ambiguo, toma tú una decisión razonable y explícame por qué la h
 
 ### Qué tuve que arreglar a mano
 
-TODO (Julio): rellenar después de probarlo en mi Mac.
+Nada en el código: `docker compose up --build` funcionó a la primera en mi Mac (Apple Silicon). Se construyeron las dos imágenes, el worker arrancó vigilando `/data/jobs`, y `POST /image/resize` desde `/docs` devolvió 200 con el PNG; en `docker compose logs ffmpeg` se ve el trabajo (`empieza (6 argumentos)` → `termina código=0`). Antes tuve que liberar el puerto 8000 (parar el uvicorn local del ex4 y el contenedor viejo del ex1).
 
 ### Cómo lo he verificado
 
