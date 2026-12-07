@@ -5,6 +5,7 @@ routers (ejercicio 4). Cada router vive en ``app/routers/`` y agrupa sus
 endpoints:
 
 - ``/color/...`` -> ``app/routers/color.py``
+- ``/image/...`` -> ``app/routers/image.py``
 
 Para arrancarla en local (desde la raíz del repo)::
 
@@ -21,7 +22,7 @@ Fuentes:
 
 from fastapi import FastAPI
 
-from app.routers import color
+from app.routers import color, image
 
 # Instancia principal de la aplicación. uvicorn busca esta variable
 # cuando le decimos "app.main:app" (paquete app -> módulo main -> variable
@@ -59,3 +60,4 @@ def health() -> dict[str, str]:
 # todas las rutas del router (con su prefix y sus tags), así que es como
 # si estuvieran definidas aquí, pero cada grupo vive en su propio archivo.
 app.include_router(color.router)
+app.include_router(image.router)

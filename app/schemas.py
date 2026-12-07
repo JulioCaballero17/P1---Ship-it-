@@ -24,7 +24,12 @@ Fuentes:
       https://fastapi.tiangolo.com/tutorial/response-model/
     - Pydantic ``Field``:
       https://docs.pydantic.dev/latest/concepts/fields/
+    - Enums en parámetros (desplegable en /docs):
+      https://fastapi.tiangolo.com/tutorial/path-params/#predefined-values
+    - ``enum``: https://docs.python.org/3/library/enum.html
 """
+
+from enum import Enum
 
 from pydantic import BaseModel, Field
 
@@ -58,3 +63,21 @@ class YUVOut(BaseModel):
     v: float = Field(description="Crominancia roja V = Cr, centrada en 128 "
                                  "(sin redondear ni recortar: el rojo puro "
                                  "da 255.5).")
+
+
+class ChromaMode(str, Enum):
+    """Modo de submuestreo de croma de ``POST /image/chroma``.
+
+    Hereda de ``str`` y de ``Enum``: cada miembro ES un texto
+    (``ChromaMode.S420 == "4:2:0"``). FastAPI pone los valores posibles en
+    el esquema OpenAPI (``"enum": ["4:4:4", "4:2:2", "4:2:0"]``) y por eso
+    ``/docs`` enseña un desplegable; cualquier otro valor da 422.
+
+    Los nombres de los miembros no pueden empezar por número ni llevar
+    ``:``, por eso se llaman ``S444``... (S = *subsampling*); lo que viaja
+    por la API es el valor, p. ej. ``"4:2:0"``.
+    """
+
+    S444 = "4:4:4"
+    S422 = "4:2:2"
+    S420 = "4:2:0"
