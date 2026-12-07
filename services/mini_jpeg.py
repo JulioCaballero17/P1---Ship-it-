@@ -16,13 +16,15 @@ que escribe archivos y depende del encoder de ffmpeg instalado. Se queda en
 ``s1/first_seminar.py`` como referencia.
 
 Fuentes:
-    - Abrir y convertir a gris con Pillow (modo "L"):
-      https://pillow.readthedocs.io/en/stable/reference/Image.html
+    - Abrir y convertir a gris con Pillow (modo "L"); ``Image.open``
+      acepta una ruta o un objeto tipo archivo:
+      https://pillow.readthedocs.io/en/stable/reference/Image.html#PIL.Image.open
     - ``dataclasses``: https://docs.python.org/3/library/dataclasses.html
 """
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 from PIL import Image
@@ -50,11 +52,16 @@ class MiniJpegResult:
     psnr: float
 
 
-def load_grayscale(path: str | Path) -> np.ndarray:
+def load_grayscale(path: str | Path | BinaryIO) -> np.ndarray:
     """Abre una imagen, la pasa a escala de grises y la devuelve en float.
 
     Args:
-        path: Ruta de la imagen (cualquier formato que lea Pillow).
+        path: Ruta de la imagen (cualquier formato que lea Pillow) o un
+            objeto tipo archivo abierto en binario, por ejemplo
+            ``io.BytesIO(datos)`` con los bytes de una subida (ejercicio 4:
+            ``POST /jpeg/encode``). ``Image.open`` ya aceptaba las dos
+            cosas; solo se ha ampliado el type hint, el comportamiento es
+            el mismo.
 
     Returns:
         Array 2D de float con valores 0..255. Float porque con uint8 el
