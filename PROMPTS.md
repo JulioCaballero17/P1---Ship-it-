@@ -612,7 +612,7 @@ Si hay algo ambiguo, toma tú una decisión razonable y explícame por qué la h
 
 ### Qué tuve que arreglar a mano
 
-TODO (Julio): rellenar después de probarlo en mi Mac.
+Nada en el código: los 166 tests pasan en mi Mac. Lo único fue el entorno: el `pip install` fallaba porque el venv usaba el Python 3.9 que trae macOS (pip 21.2.4), y FastAPI 0.165 y las versiones fijadas de numpy/scipy piden Python ≥ 3.11. Instalé Python 3.13 con Homebrew (`brew install python@3.13`, la misma versión que la imagen de Docker), recreé el venv con `python3.13 -m venv .venv` y ya instaló todo.
 
 ### Cómo lo he verificado
 
