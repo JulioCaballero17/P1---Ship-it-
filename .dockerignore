@@ -1,0 +1,42 @@
+# .dockerignore: lo que aquí aparece NO se envía al "build context"
+# (la carpeta que Docker recibe al hacer "docker build ."). Así el build es
+# más rápido y no metemos basura ni archivos pesados en la imagen.
+# Sintaxis parecida a .gitignore.
+# Fuente: https://docs.docker.com/build/concepts/context/#dockerignore-files
+
+# --- Git y metadatos del repo ---
+.git
+.gitignore
+
+# --- Cachés de Python y de tests ---
+**/__pycache__
+**/*.pyc
+.pytest_cache
+
+# --- Entornos virtuales ---
+venv/
+.venv/
+env/
+
+# --- Archivos del sistema (Mac) ---
+**/.DS_Store
+
+# --- Carpetas de resultados del seminario S1 ---
+ex3 - original-chroma-luma/
+ex3 - yuv outputs/
+ex4 - resized images/
+ex8 - comparision/
+
+# --- Capturas de pantalla de las entregas ---
+screenshots/
+
+# --- Imágenes y vídeo crudo sueltos (en cualquier carpeta) ---
+**/*.png
+**/*.jpg
+**/*.jpeg
+**/*.yuv
+
+# --- Docker y documentación (no hacen falta dentro de la imagen) ---
+Dockerfile
+.dockerignore
+*.md

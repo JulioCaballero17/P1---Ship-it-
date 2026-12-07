@@ -1,0 +1,13 @@
+# Dependencias de la API de practice1 (ejercicio 1: FastAPI + Docker).
+# Versiones fijadas con "==" para que el build de Docker sea reproducible:
+# hoy y dentro de un mes se instala exactamente lo mismo.
+# Ambas requieren Python >= 3.11 (la imagen Docker usa 3.13).
+# Formato del archivo: https://pip.pypa.io/en/stable/reference/requirements-file-format/
+
+# Framework web: rutas, validación y documentación automática (/docs).
+# https://fastapi.tiangolo.com/
+fastapi==0.165.2
+
+# Servidor ASGI que ejecuta la app de FastAPI y escucha en un puerto.
+# https://www.uvicorn.org/
+uvicorn==0.55.0

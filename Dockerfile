@@ -1,0 +1,51 @@
+# Dockerfile de practice1 (JPEG as a Service) – ejercicio 1.
+#
+# Construir:  docker build -t practice1 .
+# Ejecutar:   docker run --rm -p 8000:8000 --name practice1 practice1
+#
+# Fuentes:
+#   - FastAPI en contenedores: https://fastapi.tiangolo.com/deployment/docker/
+#   - Referencia del Dockerfile: https://docs.docker.com/reference/dockerfile/
+#   - Caché de capas: https://docs.docker.com/build/cache/
+
+# Imagen base oficial de Python, versión concreta (nunca "latest") y
+# variante "slim" (Debian reducido: pesa mucho menos que la completa).
+# 3.13 es la misma versión con la que se ha probado la API en local.
+FROM python:3.13-slim
+
+# Variables de entorno de Python:
+#   PYTHONDONTWRITEBYTECODE=1 -> no genera archivos .pyc dentro del contenedor.
+#   PYTHONUNBUFFERED=1        -> los print/logs salen al momento en
+#                                "docker logs" en vez de quedarse en un buffer.
+# https://docs.python.org/3/using/cmdline.html#environment-variables
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+# Directorio de trabajo dentro del contenedor. Se crea si no existe y todas
+# las instrucciones siguientes (COPY, RUN, CMD) se ejecutan desde aquí.
+WORKDIR /code
+
+# 1) Copiamos SOLO requirements.txt e instalamos dependencias.
+#    Así esta capa (la más lenta) queda en caché y solo se repite cuando
+#    cambia requirements.txt, no cada vez que tocamos el código.
+#    --no-cache-dir: pip no guarda los paquetes descargados (imagen más ligera).
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# 2) Ahora sí, copiamos el código de la API (carpeta app/ -> /code/app).
+#    Solo copiamos app/: los archivos del S1 y las imágenes no hacen falta
+#    para que la API funcione.
+COPY ./app ./app
+
+# Documenta que la app escucha en el puerto 8000 del contenedor.
+# OJO: no abre el puerto hacia el Mac; eso lo hace "-p 8000:8000" en docker run.
+EXPOSE 8000
+
+# Comando que se ejecuta al arrancar el contenedor (forma "exec", en lista
+# JSON, para que uvicorn reciba bien las señales de Ctrl+C / docker stop).
+#   app.main:app  -> paquete app, módulo main.py, variable app.
+#   --host 0.0.0.0 -> escucha en todas las interfaces de red del contenedor,
+#                     no solo en su propio localhost (si no, desde fuera no
+#                     se podría acceder).
+#   --port 8000    -> el mismo puerto que EXPOSE y que el -p de docker run.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
