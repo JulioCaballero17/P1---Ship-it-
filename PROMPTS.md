@@ -181,3 +181,178 @@ $ curl -s http://127.0.0.1:8000/openapi.json
   acceso al registro de imágenes).
 
 Captura de /docs desde el contenedor en `screenshots/p1/ex1_docs.png`.
+
+## Ejercicio 2 – FFmpeg en su propio contenedor
+
+### Prompt
+
+~~~~markdown
+# P1 "Ship it! JPEG as a Service" – Ejercicio 2: FFmpeg en su propio contenedor
+
+Hola! Seguimos con la práctica. Te pongo en contexto rápido y luego te explico qué quiero, ¿vale?
+
+## 1. Contexto del proyecto
+
+Estoy haciendo la práctica P1 de la asignatura de codificación de vídeo de la UPF, que se llama **"Ship it! JPEG as a Service"**. La idea es coger lo que hicimos en el seminario S1 ("Build your own JPEG") y convertirlo poco a poco en una API de verdad, con FastAPI y Docker.
+
+El **ejercicio 1 ya está hecho** y commiteado en esta rama (`Julio-Caballero`). Ahora mismo el repo tiene:
+
+- `app/` (`__init__.py`, `main.py`): la API de FastAPI con un único endpoint `GET /health`.
+- `requirements.txt` (fastapi + uvicorn con versiones fijadas).
+- `Dockerfile` en la raíz: imagen de la API, basada en `python:3.13-slim`, arranca con uvicorn en el puerto 8000.
+- `.dockerignore` y `.gitignore`.
+- `PROMPTS.md`: con la sección del ejercicio 1 (míratela, quiero que la del ejercicio 2 siga la misma estructura).
+- `screenshots/p1/ex1_docs.png`.
+- Las cosas del S1: `first_seminar.py`, `foto.jpeg`, carpetas de resultados (`ex3 - ...`, `ex4 - resized images`, `ex8 - comparision`), `screenshots/ffmpeg -version.png` y `screenshots/ffmpeg -codecs.png`, `README.md`, `AI_REVIEW.md`.
+
+**No toques nada del ejercicio 1 ni del S1** (salvo lo que te digo abajo del `.dockerignore`, y solo si hace falta).
+
+Lo que viene después (que **NO** tienes que hacer ahora, solo para que sepas hacia dónde vamos): en el ex3 migramos el S1 a `app/`, `services/`, `tests/`; en el ex4 hacemos endpoints; y en el **ex5 hacemos un docker-compose donde la API llama al contenedor de FFmpeg**, seguramente compartiendo un volumen en `/data`. Entonces lo que hagas ahora tiene que quedar fácil de usar luego desde compose, pero sin hacer el compose todavía.
+
+## 2. Enunciado del ejercicio 2
+
+> FFmpeg in its own container. Create a container whose only job is running FFmpeg (official image or your own). Deliver: Dockerfile + output of docker run … ffmpeg -version
+
+## 3. Qué quiero que hagas
+
+Lo que vamos a hacer es **solo la parte obligatoria**, ¿vale? Nada de bonus ni puntos extra: ni multi-stage ni compilar FFmpeg.
+
+1. **Carpeta `ffmpeg/`** para todo lo de este contenedor (no lo mezcles con el `Dockerfile` de la API en la raíz).
+
+2. **`ffmpeg/Dockerfile` (tiene que funcionar sí o sí)**:
+   - Un contenedor cuyo **único trabajo sea ejecutar FFmpeg**.
+   - Sobre la imagen base: ojo, que el enunciado dice "official image", pero que yo sepa **no hay una imagen oficial de FFmpeg en Docker Hub** (Docker Official Images). Las opciones que veo son una imagen de la comunidad (tipo `jrottenberg/ffmpeg` o `linuxserver/ffmpeg`) o una propia partiendo de una base oficial (`debian:bookworm-slim` + `apt-get install ffmpeg`, o `alpine` + `apk add ffmpeg`). Yo me inclino por **la propia y mínima** porque es transparente (se ve exactamente qué hay dentro) y pequeña, pero decide tú y **justifícalo**. Si la mía no es buena idea, dímelo.
+   - Versión de la base concreta, nada de `latest`.
+   - Que limpie la caché de apt (o equivalente) para que la imagen pese poco.
+   - `ENTRYPOINT ["ffmpeg"]` para que el contenedor se use como si fuera el propio comando (`docker run --rm <imagen> -version`), y un `CMD` por defecto que tenga sentido (por ejemplo `-version`).
+   - `WORKDIR /data`, pensando en que en el ex5 la API y este contenedor compartan ese volumen.
+   - Si tiene sentido, que no corra como root. Si complica las cosas con los permisos del volumen, explícame el trade-off y decide.
+
+3. **`.dockerignore`**: el build context de esta imagen será `ffmpeg/` (o lo que tú veas mejor). Toca el `.dockerignore` **solo si hace falta** y explícame por qué (o por qué no hace falta).
+
+4. **No hagas el docker-compose ni toques la API**. Eso es el ex5.
+
+## 4. Cómo quiero el código
+
+- **Todo comentado** para que yo lo entienda, cada instrucción del Dockerfile. Tengo que entender cada línea porque el profe nos puede preguntar.
+- Que sea limpio y ordenado (y si escribes algo de Python, **PEP8**).
+- Si sacas algo de internet (docs de Docker, páginas de los paquetes…), pon el **link de la fuente en un comentario**.
+
+## 5. Verificación
+
+Tú no puedes hacer `docker build` en tu entorno (el daemon está pero no puedes bajar imágenes ni acceder a registros), así que:
+
+- Revisa el Dockerfile **con muchísimo cuidado**: nombres de paquetes (que existan en esa versión de Debian/Alpine), rutas, el orden de las instrucciones… Porque no lo vas a poder probar tú.
+- Luego dame los **comandos exactos para mi Mac**, paso a paso:
+  1. `docker build` de la imagen (con un nombre claro, tipo `practice1-ffmpeg`), desde la raíz del repo.
+  2. `docker run --rm <imagen> -version`.
+  3. Cómo **guardar ese output en un archivo de texto** (por ejemplo `screenshots/p1/ex2_ffmpeg_version.txt`) y qué captura hacer: `screenshots/p1/ex2_ffmpeg_version.png`.
+  4. Un ejemplo de **convertir `foto.jpeg`** montando la carpeta actual como volumen (`-v "$PWD":/data`), para demostrar que el contenedor funciona de verdad con archivos (por ejemplo, redimensionarla o pasarla a otro formato), y cómo comprobar que el archivo de salida aparece en mi carpeta.
+  5. `docker images` para ver cuánto pesa la imagen.
+  6. Cómo borrar la imagen si quiero rehacerlas.
+  - Y los errores típicos (Docker Desktop no abierto, problemas de arquitectura arm64/amd64, archivo de salida que sale con permisos de root…) y cómo solucionarlos.
+
+## 6. EXPLÍCAMELO TODO (esto es lo más importante)
+
+Cuando acabes, quiero una sección súper bien explicada, como si fueras mi profe, con:
+
+- **Cada archivo que has creado o cambiado**: para qué sirve y cómo encaja en el proyecto (y cómo encajará en el ex5).
+- **Cada instrucción del Dockerfile**: `FROM`, `RUN`, `WORKDIR`, `ENTRYPOINT`, `CMD`, `USER`…
+- Y también:
+  - **`ENTRYPOINT` vs `CMD`**: diferencia, cómo se combinan, forma exec (`["ffmpeg"]`) vs forma shell, y por qué aquí usamos `ENTRYPOINT`.
+  - Por qué no hay imagen oficial de FFmpeg y por qué has elegido esa base.
+  - Qué hace `-v "$PWD":/data` y por qué el `WORKDIR /data`.
+  - Lo de arm64 vs amd64 en Mac.
+- **2-3 preguntas que me podría hacer el profe** sobre este ejercicio, con sus respuestas.
+
+Todo bien estructurado, con títulos, para que lo pueda repasar después.
+
+## 7. Git
+
+- Haz **commits pequeños y lógicos**, nunca uno gigante con todo. Mensajes en inglés, estilo conventional commits. Por ejemplo:
+  - `build(ffmpeg): add minimal FFmpeg Dockerfile`
+  - `chore: update .dockerignore for ffmpeg build context` (solo si lo tocas)
+  - `docs: add ex2 prompt to PROMPTS.md`
+- **No hagas push**, solo commits en local. El push lo hago yo.
+- No subas imágenes grandes ni nada pesado.
+
+## 8. PROMPTS.md
+
+Añade al final de `PROMPTS.md` una sección nueva con la misma estructura que la del ejercicio 1:
+
+```markdown
+## Ejercicio 2 – FFmpeg en su propio contenedor
+
+### Prompt
+(este prompt entero, tal cual, sin cambiar nada)
+
+### Qué hizo la IA
+(resumen corto de lo que has hecho, incluidas las decisiones, como la base elegida)
+
+### Qué tuve que arreglar a mano
+TODO (Julio): rellenar después de probarlo en mi Mac.
+
+### Cómo lo he verificado
+(lo que hayas podido revisar tú + "output de docker run ... -version en screenshots/p1/ex2_ffmpeg_version.txt y captura en screenshots/p1/ex2_ffmpeg_version.png")
+```
+
+- Pega **este prompt literal** en la parte de "Prompt" (igual que en el ex1, dentro de un bloque `~~~~markdown`).
+
+## 9. Si algo no está claro
+
+Si hay algo ambiguo, toma tú una decisión razonable y explícame por qué la has tomado. Pero no te inventes requisitos que no están en el enunciado ni adelantes ejercicios siguientes.
+
+¡Gracias!
+~~~~
+
+### Qué hizo la IA
+
+- Creó la carpeta `ffmpeg/` con un único archivo, `ffmpeg/Dockerfile`,
+  separado del `Dockerfile` de la API de la raíz.
+- Base elegida: imagen **propia y mínima** sobre la imagen oficial
+  `debian:bookworm-slim` (Debian 12) + `apt-get install
+  --no-install-recommends ffmpeg` (FFmpeg 5.1.x de los repos de Debian), en
+  un solo `RUN` que borra `/var/lib/apt/lists/*`. Motivo: no existe imagen
+  oficial de FFmpeg en Docker Hub; partir de una base oficial es
+  transparente (se ve todo lo que hay dentro), con paquetes mantenidos y
+  con parches de seguridad de Debian, y multi-arquitectura (arm64 nativo en
+  Mac con Apple Silicon). Se descartó Alpine (musl, a veces da problemas
+  con librerías) y las imágenes de la comunidad (menos transparentes).
+- `ENTRYPOINT ["ffmpeg"]` + `CMD ["-version"]`: el contenedor se usa como
+  el propio comando (`docker run --rm practice1-ffmpeg -version`).
+- `WORKDIR /data`, pensando en el volumen compartido con la API del ex5.
+- Corre como usuario **no root** (`ffmpeg`, UID:GID 1000:1000, dueño de
+  `/data`). Trade-off: en Docker Desktop para Mac no afecta a los bind
+  mounts; en Linux o en el ex5 puede haber que ajustar permisos (p. ej.
+  `--user` / `user:` en compose).
+- **No tocó el `.dockerignore`**: el build context de esta imagen es
+  `ffmpeg/` (solo contiene el Dockerfile) y Docker solo lee el
+  `.dockerignore` de la raíz del context, así que el de la raíz del repo
+  ni se usa ni hace falta cambiarlo.
+- No hizo docker-compose ni tocó la API, ni nada del ex1 ni del S1.
+
+### Qué tuve que arreglar a mano
+
+TODO (Julio): rellenar después de probarlo en mi Mac.
+
+### Cómo lo he verificado
+
+Verificación en el entorno de la IA (sin poder hacer `docker build`, no
+hay acceso al registro de imágenes):
+
+```text
+$ hadolint ffmpeg/Dockerfile
+(sin avisos; DL3008 desactivado a propósito y explicado en el Dockerfile)
+```
+
+- Revisión manual del Dockerfile: el paquete `ffmpeg` existe en Debian 12
+  bookworm (5.1.x); `useradd` (paquete `passwd`) y `/usr/sbin/nologin`
+  vienen en `debian:bookworm-slim`; el UID 1000 está libre en esa imagen;
+  `/data` se crea y se le da dueño antes de `WORKDIR` y `USER`.
+- Se probó en local el comando `useradd` con las mismas opciones y la
+  conversión de ejemplo con un ffmpeg local
+  (`ffmpeg -i foto.jpeg -vf scale=320:-1 foto_320.png` -> PNG de 320x326).
+
+Output de `docker run ... -version` en
+`screenshots/p1/ex2_ffmpeg_version.txt` y captura en
+`screenshots/p1/ex2_ffmpeg_version.png`.
