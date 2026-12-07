@@ -3,8 +3,14 @@
 
 
 import subprocess
+
 import numpy as np
 from scipy.fft import dctn, idctn
+
+from PIL import Image
+import math
+import os
+
 
 class ColorTranslator:
 
@@ -71,7 +77,6 @@ class ColorTranslator:
 # light discrepancies when converting two times.
 
 #=================================================================================================
-#=================================================================================================
 
 #ex3 - chroma "lie"
 
@@ -117,7 +122,6 @@ class ColorTranslator:
 
 
 #=================================================================================================
-#=================================================================================================
 
 #ex: resize with ffmpeg
 
@@ -136,6 +140,9 @@ class ColorTranslator:
 # FFmpeg uses bicubic by default (debug shows
 # flags:0x00000004 = bicubic). Neighbor takes only one pixel, so it
 # looks jagged. Bicubic averages the nearby pixels, so it looks smoother.
+
+
+#=================================================================================================
 
 
 # Exercice 5 : ZIGZAG
@@ -200,7 +207,6 @@ print(m2 == m)
 # (high frequencies) end up together at the end of the list .
 
 
-#=================================================================================================
 #=================================================================================================
 
 #ex6: DCT + quantization
@@ -270,3 +276,176 @@ for q in [90, 50, 10]:
 # they become 0. the table gets bigger when quality is lower so the high frequencies
 # (bottom right) are divided by big numbers and the round makes them 0.
 # with quality 10 only the DC and a few low frequencies survive.
+
+
+#=================================================================================================
+
+
+#ex7: run length encoding
+# we save (value, times) instead of repeating the value , useful as we applym zigzag and quantization before
+
+def rle(lista):
+    res = []
+    actual = lista[0]
+    cont = 1
+    for i in range(1, len(lista)):
+        if lista[i] == actual:
+            cont = cont + 1
+        else:
+            res.append((actual, cont))
+            actual = lista[i]
+            cont = 1
+    res.append((actual, cont))   # the last one is not saved inside the loop, important!!!
+    return res
+
+def inverse_rle(res):
+    lista = []
+    for par in res:
+        for i in range(par[1]):
+            lista.append(par[0])
+    return lista
+
+#test 1: simple list
+
+l = [5, 5, 5, 2, 0, 0, 0, 0, 0, 1, 0, 0]
+r = rle(l)
+print(r)
+#gives [(5, 3), (2, 1), (0, 5), (1, 1), (0, 2)]
+print(inverse_rle(r) == l)
+#gives True
+
+#test 2: with the output of the zigzag (ex5) of the quantized block (ex6) to check if really works as we want to
+
+for q in [90, 50, 10]:
+    z = zigzag(d.quantize(f, q).astype(int).tolist())
+    r = rle(z)
+    print("quality", q, "->", len(r), "pairs instead of 64 values")
+    print(r)
+    print(inverse_rle(r) == z)
+
+#quality 90 -> 31 pairs
+#quality 50 -> 21 pairs
+#quality 10 -> 13 pairs, and the last one is (0, 51) -> 51 zeros saved in 1 pair , YEEEEEAH
+
+
+#=================================================================================================
+
+#ex8: mini jpeg vs ffmpeg
+
+
+# open the image in black and white
+img = Image.open("foto.jpeg").convert("L")
+img = np.array(img).astype(float)   # float because with uint8 the -128 breaks everything
+
+# cut the borders so the size is multiple of 8
+alto = img.shape[0] - img.shape[0] % 8
+ancho = img.shape[1] - img.shape[1] % 8
+img = img[:alto, :ancho]
+Image.fromarray(img.astype(np.uint8)).save("original_gris.png")
+
+d = DCT()
+
+for q in [90, 50, 10]:
+    simbolos = 0
+    rec = np.zeros((alto, ancho))
+    for i in range(0, alto, 8):
+        for j in range(0, ancho, 8):
+            bloque = img[i:i+8, j:j+8]
+
+            # encode
+            f = d.dct(bloque)
+            fq = d.quantize(f, q)
+            z = zigzag(fq.astype(int).tolist())
+            r = rle(z)
+            simbolos = simbolos + len(r)
+
+            # decode
+            z2 = inverse_rle(r)
+            fq2 = np.array(inverse_zigzag(z2))
+            f2 = d.dequantize(fq2, q)
+            rec[i:i+8, j:j+8] = d.idct(f2)
+
+    rec = np.clip(rec, 0, 255)   # values outside 0-255 are not valid pixels
+    mse = np.mean((img - rec) ** 2)
+    psnr = 10 * math.log10(255**2 / mse)
+    print("mini jpeg quality", q, "->", simbolos, "rle pairs, psnr", psnr)
+    Image.fromarray(rec.astype(np.uint8)).save("mini_jpeg_q" + str(q) + ".png")
+
+#mini jpeg quality 90 -> 98970 rle pairs, psnr 58.95
+#mini jpeg quality 50 -> 76594 rle pairs, psnr 46.83
+#mini jpeg quality 10 -> 47986 rle pairs, psnr 36.59
+
+# now ffmpeg with the same gray image (in ffmpeg lower q = better quality)
+
+for n in [2, 10, 31]:
+    salida = "ffmpeg_q" + str(n) + ".jpg"
+    subprocess.run(["ffmpeg", "-y", "-i", "original_gris.png", "-q:v", str(n), salida])
+    ff = np.array(Image.open(salida).convert("L")).astype(float)
+    mse = np.mean((img - ff) ** 2)
+    psnr = 10 * math.log10(255**2 / mse)
+    print("ffmpeg q:v", n, "->", os.path.getsize(salida), "bytes, psnr", psnr)
+
+#ffmpeg q:v 2 -> 62424 bytes, psnr 53.23
+#ffmpeg q:v 10 -> 35464 bytes, psnr 44.92
+#ffmpeg q:v 31 -> 27884 bytes, psnr 39.43
+
+# hardest compression b/w with ffmpeg (in the terminal):
+# ffmpeg -i foto.jpeg -vf format=gray -qmin 69 -qmax 69 -q:v 69 bw_hard.jpg
+# normally q:v goes up to 31, with qmin/qmax we can force it up to 69
+# -> 26361 bytes (the original foto.jpeg is 67656), with q:v 31 it was 27884
+
+# Comments:
+# our mini jpeg works, the more we lower the quality the less rle pairs and the lower psnr.
+# but it loses against ffmpeg: with quality 10 we have 47986 pairs (each pair is at least
+# 2 numbers so ~96000 bytes) and psnr 36.6, and ffmpeg with q:v 31 has 27884 bytes and psnr 39.4.
+# ffmpeg also does huffman, optimized tables and real bytes, we only count rle pairs.
+# the psnr with high quality is very high (58) because foto.jpeg was already a jpeg, so the
+# 8x8 blocks were already quantized before.
+# in the hardest b/w compression you can see the 8x8 squares (blocking) and small details
+# disappear, but going from q:v 31 to 69 the file only goes down ~1.5 KB because almost
+# only the DC of each block is left and that can't be compressed more.
+
+#=================================================================================================
+#=================================================================================================
+
+#ex9 - DWT, jpeg vs jpeg2000
+
+import pywt
+
+class DWT:
+
+    def __init__(self, wavelet="haar"):
+        self.wavelet = wavelet   # haar is the simplest one
+
+    def encode(self, img):
+        LL, (LH, HL, HH) = pywt.dwt2(img.astype(float), self.wavelet)
+        return LL, LH, HL, HH
+
+    def decode(self, LL, LH, HL, HH):
+        return pywt.idwt2((LL, (LH, HL, HH)), self.wavelet)
+
+    def show_subbands(self, LL, LH, HL, HH, salida):
+  
+        def normalizar(x):
+            x = np.abs(x)
+            return (x / x.max() * 255).astype(np.uint8)
+
+        ll = (LL / LL.max() * 255).astype(np.uint8)
+        arriba = np.hstack([ll, normalizar(LH)])
+        abajo = np.hstack([normalizar(HL), normalizar(HH)])
+        Image.fromarray(np.vstack([arriba, abajo])).save(salida)
+
+
+w = DWT()
+LL, LH, HL, HH = w.encode(img)
+print(img.shape, "->", LL.shape)
+w.show_subbands(LL, LH, HL, HH, "dwt_subbands.png")
+
+rec = w.decode(LL, LH, HL, HH)[:img.shape[0], :img.shape[1]]
+print("max error:", np.max(np.abs(rec - img)))
+
+# gives (1161, 1138) -> (581, 569): each subband is half the size
+# (1161 is odd, so pywt rounds up to 581)
+# max error: 1.7e-13 -> the reconstruction is perfect, that tiny error is
+# just floating point precision. the DWT alone loses nothing, the loss in
+# jpeg2000 comes from quantizing the subbands (like the DCT in jpeg)
