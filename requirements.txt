@@ -31,3 +31,12 @@ pillow==13.0.0
 # Transformada wavelet (pywt.dwt2 / idwt2) en services/dwt.py.
 # https://pywavelets.readthedocs.io/
 PyWavelets==1.10.0
+
+# --- Ejercicio 4: endpoints que reciben archivos ---
+# FastAPI necesita este paquete para leer formularios multipart/form-data
+# (UploadFile y Form). Sin él, la app falla al arrancar en cuanto un
+# endpoint declara File(...) o Form(...). Es Python puro (wheel
+# py3-none-any), así que sirve igual en el Mac y en la imagen Docker.
+# https://fastapi.tiangolo.com/tutorial/request-files/
+# https://pypi.org/project/python-multipart/
+python-multipart==0.0.34
