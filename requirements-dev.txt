@@ -1,0 +1,18 @@
+# Dependencias de DESARROLLO (tests y linter). No van en la imagen Docker:
+# el Dockerfile solo instala requirements.txt.
+#
+# "-r requirements.txt" incluye primero las dependencias de runtime, porque
+# los tests importan services/ (numpy, scipy, pillow, pywt...). Así basta con
+# "pip install -r requirements-dev.txt" para tenerlo todo; también funciona
+# "pip install -r requirements.txt -r requirements-dev.txt" (pip no instala
+# nada dos veces).
+# Formato: https://pip.pypa.io/en/stable/reference/requirements-file-format/
+-r requirements.txt
+
+# Framework de tests: python -m pytest -v
+# https://docs.pytest.org/
+pytest==9.2.0
+
+# Linter de estilo (PEP8 + errores comunes): flake8 app services tests
+# https://flake8.pycqa.org/
+flake8==7.5.0

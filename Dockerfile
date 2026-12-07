@@ -37,6 +37,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 #    para que la API funcione.
 COPY ./app ./app
 
+# 3) Ejercicio 3: copiamos también services/ (la lógica del S1 migrada).
+#    En el ejercicio 4 la API hará "from services... import ...", así que el
+#    paquete tiene que estar dentro de la imagen, al lado de app/ (/code).
+COPY ./services ./services
+
 # Documenta que la app escucha en el puerto 8000 del contenedor.
 # OJO: no abre el puerto hacia el Mac; eso lo hace "-p 8000:8000" en docker run.
 EXPOSE 8000

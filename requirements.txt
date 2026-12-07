@@ -11,3 +11,23 @@ fastapi==0.165.2
 # Servidor ASGI que ejecuta la app de FastAPI y escucha en un puerto.
 # https://www.uvicorn.org/
 uvicorn==0.55.0
+
+# --- Ejercicio 3: dependencias de services/ (el código migrado del S1) ---
+# Todas tienen wheels para Python 3.13 en Linux (amd64/arm64, la imagen
+# Docker) y macOS arm64, así que no hace falta compilar nada.
+
+# Arrays y operaciones con matrices (imágenes, bloques 8x8, tablas).
+# https://numpy.org/doc/stable/
+numpy==2.5.5
+
+# DCT/IDCT 2D (scipy.fft.dctn / idctn) en services/dct.py.
+# https://docs.scipy.org/doc/scipy/reference/fft.html
+scipy==1.18.1
+
+# Leer/guardar imágenes (Pillow = PIL) en mini_jpeg.py y dwt.py.
+# https://pillow.readthedocs.io/
+pillow==13.0.0
+
+# Transformada wavelet (pywt.dwt2 / idwt2) en services/dwt.py.
+# https://pywavelets.readthedocs.io/
+PyWavelets==1.10.0
