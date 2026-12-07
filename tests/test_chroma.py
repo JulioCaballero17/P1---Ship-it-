@@ -32,6 +32,13 @@ necesita_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None,
                                      reason="ffmpeg no está instalado")
 
 
+# Ex5: subprocess.run ya no se llama desde este servicio, sino desde
+# services/ffmpeg_runner.py (run_ffmpeg, modo "local"). Parcheamos el nombre
+# tal y como lo ve el módulo que lo usa ("where to patch" en la doc de
+# unittest.mock). El comando que se comprueba es el mismo que en el ex4.
+SUBPROCESS_RUN = "services.ffmpeg_runner.subprocess.run"
+
+
 def _proceso(returncode: int, stderr: str = "") -> subprocess.CompletedProcess:
     """Crea un resultado falso de subprocess.run con el código indicado."""
     return subprocess.CompletedProcess(args=[], returncode=returncode,
@@ -68,9 +75,7 @@ def test_tabla_de_formatos():
                         "4:2:0": "yuv420p"}
 
 
-# Parcheamos "services.chroma.subprocess.run": el nombre tal y como lo ve
-# el módulo que lo usa (ver "where to patch" en la doc de unittest.mock).
-@mock.patch("services.chroma.subprocess.run", return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
 @pytest.mark.parametrize("modo, pix_fmt", [
     ("4:4:4", "yuv444p"), ("4:2:2", "yuv422p"), ("4:2:0", "yuv420p"),
 ])
@@ -86,14 +91,14 @@ def test_construye_el_comando_ffmpeg(mock_run, modo, pix_fmt, tmp_path):
                    f"format={pix_fmt},format=rgb24", str(salida)]
 
 
-@mock.patch("services.chroma.subprocess.run", return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
 def test_devuelve_la_ruta_de_salida(mock_run, tmp_path):
     """Devuelve la ruta de salida como Path (aunque se pase como str)."""
     salida = str(tmp_path / "salida.png")
     assert subsample_chroma("entrada.jpeg", salida, "4:2:0") == Path(salida)
 
 
-@mock.patch("services.chroma.subprocess.run")
+@mock.patch(SUBPROCESS_RUN)
 @pytest.mark.parametrize("modo", ["4:1:1", "420", "yuv420p", ""])
 def test_modo_invalido_lanza_value_error(mock_run, modo, tmp_path):
     """Un modo que no está en la tabla da ValueError y ffmpeg ni se llama."""
@@ -102,7 +107,7 @@ def test_modo_invalido_lanza_value_error(mock_run, modo, tmp_path):
     mock_run.assert_not_called()
 
 
-@mock.patch("services.chroma.subprocess.run",
+@mock.patch(SUBPROCESS_RUN,
             return_value=_proceso(1, "entrada.jpeg: Invalid data found "
                                      "when processing input"))
 def test_lanza_error_si_ffmpeg_falla(mock_run, tmp_path):
@@ -114,7 +119,7 @@ def test_lanza_error_si_ffmpeg_falla(mock_run, tmp_path):
     assert "Invalid data found" in str(info.value)
 
 
-@mock.patch("services.chroma.subprocess.run",
+@mock.patch(SUBPROCESS_RUN,
             side_effect=FileNotFoundError("ffmpeg"))
 def test_sin_ffmpeg_lanza_file_not_found(mock_run, tmp_path):
     """Si el ejecutable no existe, subprocess.run lanza FileNotFoundError y

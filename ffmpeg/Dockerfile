@@ -12,6 +12,11 @@
 #   docker run --rm practice1-ffmpeg -version         -> lo mismo, explícito
 #   docker run --rm -v "$PWD":/data practice1-ffmpeg -i foto.jpeg salida.png
 #
+# Ejercicio 5: la imagen lleva también ffmpeg/worker.sh (el worker de la
+# cola de trabajos). El ENTRYPOINT sigue siendo "ffmpeg", así que todo lo de
+# arriba funciona igual; es el docker-compose.yml el que sobrescribe el
+# entrypoint para lanzar el worker.
+#
 # Fuentes:
 #   - Referencia del Dockerfile: https://docs.docker.com/reference/dockerfile/
 #   - Buenas prácticas (apt-get, USER...):
@@ -67,6 +72,20 @@ RUN useradd --uid 1000 --user-group --no-create-home \
         --shell /usr/sbin/nologin ffmpeg \
     && mkdir -p /data \
     && chown ffmpeg:ffmpeg /data
+
+# Ejercicio 5: copiamos el worker de la cola a /usr/local/bin (la carpeta
+# estándar para programas instalados a mano, que ya está en el PATH).
+#   --chmod=0755 -> rwxr-xr-x: cualquiera (también el UID 1000) lo puede
+#                   leer y ejecutar, pero solo root lo puede modificar.
+#                   Así no depende de que el bit de ejecución llegue bien
+#                   desde el Mac (aunque en git también está puesto).
+#                   Necesita BuildKit, que es el builder por defecto de
+#                   Docker Desktop y de "docker compose build".
+# El dueño queda root (COPY no usa el USER): el usuario ffmpeg puede
+# ejecutarlo pero no cambiarlo.
+# El origen "worker.sh" es relativo al build context (la carpeta ffmpeg/).
+# https://docs.docker.com/reference/dockerfile/#copy---chmod
+COPY --chmod=0755 worker.sh /usr/local/bin/worker.sh
 
 # Carpeta de trabajo: los comandos se ejecutan desde /data, así que las
 # rutas relativas de ffmpeg ("-i foto.jpeg", "salida.png") se refieren a

@@ -1004,3 +1004,329 @@ $ curl ... -F factor=1 /image/resize     -> 422 (ge=2)
 
 Capturas de /docs en `screenshots/p1/ex4_color.png`, `ex4_resize.png`,
 `ex4_chroma.png` y `ex4_jpeg.png`.
+
+## Ejercicio 5 – docker-compose
+
+### Prompt
+
+~~~~markdown
+# P1 "Ship it! JPEG as a Service" – Ejercicio 5: docker-compose
+
+Hola! Seguimos con la práctica. Te pongo en contexto rápido y luego te explico qué quiero, ¿vale?
+
+## 1. Contexto del proyecto
+
+Estoy haciendo la práctica P1 de la asignatura de codificación de vídeo de la UPF, que se llama **"Ship it! JPEG as a Service"**. La idea es coger lo que hicimos en el seminario S1 ("Build your own JPEG") y convertirlo poco a poco en una API de verdad, con FastAPI y Docker.
+
+Los **ejercicios 1, 2, 3 y 4 ya están hechos** y commiteados en esta rama (`Julio-Caballero`). Ahora mismo el repo tiene:
+
+- `app/`: la API de FastAPI. `main.py` (crea la app, `GET /health` e `include_router`), `schemas.py` y `routers/` (`color.py`, `image.py`, `jpeg.py`). Ojo con **`app/routers/image.py`**: el helper `_procesar_con_ffmpeg` crea una carpeta con `tempfile.TemporaryDirectory()`, escribe ahí la entrada, llama al servicio y lee el PNG de salida; si salta `FFmpegError` → 500, y si salta `FileNotFoundError` → 500 "ffmpeg no está instalado en la máquina donde corre la API".
+- `services/`: el S1 migrado. Los que importan para este ejercicio:
+  - `resize.py`: `resize(input_path, output_path, factor)`, monta el comando y llama a **`subprocess.run` directamente**. Aquí vive la excepción **`FFmpegError`**.
+  - `chroma.py`: `subsample_chroma(input_path, output_path, mode)`, igual, con `subprocess.run` directo, y hace `from services.resize import FFmpegError`.
+- `tests/`: 191 tests pasando. `test_resize.py` y `test_chroma.py` **mockean `services.resize.subprocess.run` / `services.chroma.subprocess.run`** (comprueban el comando exacto, el error si ffmpeg falla, el `FileNotFoundError`…) y tienen tests reales con `skipif` si no hay ffmpeg.
+- `Dockerfile` en la raíz (la API): `python:3.13-slim`, copia `requirements.txt`, `app/` y `services/`, **corre como root**, `uvicorn app.main:app --host 0.0.0.0 --port 8000`. No tiene ffmpeg (a propósito, lo dejamos para este ejercicio).
+- `ffmpeg/Dockerfile` (ex2): `debian:bookworm-slim` + `apt-get install ffmpeg`, usuario **1000:1000**, `WORKDIR /data` (dueño 1000), `ENTRYPOINT ["ffmpeg"]`, `CMD ["-version"]`. El build context es `ffmpeg/`.
+- `.dockerignore` (excluye `.git`, cachés, `s1/`, `screenshots/`, imágenes, `Dockerfile`, `*.md`…), `.gitignore`, `requirements.txt`, `requirements-dev.txt`, `pytest.ini`.
+- `PROMPTS.md` con las secciones del ex1–ex4 (**míratelas**, la del ex5 tiene que seguir la misma estructura), `screenshots/p1/`, `s1/`.
+
+**Léete antes de empezar** los dos Dockerfiles, `services/resize.py`, `services/chroma.py`, `app/routers/image.py` y los tests de resize y chroma, y usa los nombres reales.
+
+Lo que viene después (que **NO** tienes que hacer ahora): el endpoint `/battle`, en el **ex7 los tests de los endpoints** y el coverage, README con mermaid, CI, y en el ex10 los ataques a la API. Entonces lo que hagas ahora tiene que dejar eso fácil, pero sin adelantar trabajo.
+
+## 2. Enunciado del ejercicio 5
+
+> docker-compose. Use docker-compose to launch both containers and make them interact: the API calls the FFmpeg container. How they talk is your decision. Recommended: a shared volume. Also valid: a tiny HTTP server in the FFmpeg container, a queue… Justify your choice in one paragraph, written by you, without AI. Deliver: docker compose up working + the paragraph
+
+## 3. Qué quiero que hagas
+
+Lo que vamos a hacer es **solo la parte obligatoria**, ¿vale? Nada de bonus ni extras.
+
+La decisión de cómo se hablan ya la he tomado yo: **volumen compartido + una cola de trabajos basada en archivos**. O sea, la API deja un "trabajo" (los argumentos de ffmpeg) como archivo en el volumen, un script pequeño dentro del contenedor de FFmpeg lo recoge, ejecuta ffmpeg sobre archivos que también están en el volumen y deja un archivo de resultado. Si ves algo claramente mal en este diseño, dímelo y explícame por qué antes de cambiarlo, pero no lo cambies por otro (HTTP, socket de Docker…) por tu cuenta.
+
+### 3.1. `docker-compose.yml` (en la raíz)
+
+- Formato actual de la **Compose Specification**: **sin** la clave `version:` (está obsoleta).
+- Dos servicios:
+  - **`api`**: `build: .`, publicado en `8000:8000`.
+  - **`ffmpeg`**: `build: ./ffmpeg`.
+- Un **volumen con nombre** `shared-data` montado en **`/data` en los dos** servicios. Que sea la **misma ruta** en los dos es clave: así una ruta que escribe la API (`/data/work/<id>/entrada`) vale tal cual dentro del contenedor de FFmpeg.
+- `environment` de la API con la configuración, por ejemplo `FFMPEG_MODE=volume`, `FFMPEG_SHARED_DIR=/data` y `FFMPEG_TIMEOUT` (segundos).
+- `depends_on` para el orden de arranque (y explícame sus límites: que arranque antes no significa que esté listo).
+- Los nombres de las imágenes que genera compose: decide si los dejas por defecto o los fijas (con `name:` del proyecto o `image:`), y explícame qué pasa con la imagen `practice1-ffmpeg` del ex2.
+- Nada de exponer el contenedor de FFmpeg al exterior: no necesita puertos.
+
+### 3.2. El worker: `ffmpeg/worker.sh`
+
+- La imagen de FFmpeg **sigue teniendo `ENTRYPOINT ["ffmpeg"]`** para usarla sola: el entregable del ex2 (`docker run --rm practice1-ffmpeg -version`) tiene que seguir funcionando igual.
+- En el compose, el servicio `ffmpeg` **sobrescribe el `entrypoint`** para lanzar el worker. Comprueba qué pasa con el `CMD ["-version"]` de la imagen cuando se sobrescribe el `entrypoint` en compose y explícamelo.
+- El script es **POSIX `sh`** (nada de bash), se copia a la imagen (por ejemplo a `/usr/local/bin/worker.sh`) con permisos de ejecución (y que el bit de ejecución también quede en git). Es la "excepción" a usar solo Python: la imagen de FFmpeg no tiene Python y meterlo solo para esto la engordaría. Explícamelo.
+- Qué tiene que hacer, en bucle:
+  1. Mirar cada ~0.5 s la carpeta de trabajos (por defecto `/data/jobs`, pero **configurable con una variable de entorno** para poder probarlo en local contra una carpeta temporal) buscando archivos `<id>.job`.
+  2. **Reclamar el trabajo de forma atómica** con `mv` a `<id>.running` (así nunca se procesa dos veces ni se lee a medio escribir).
+  3. El archivo de trabajo tiene **los argumentos de ffmpeg, uno por línea**. Se leen con `while IFS= read -r` y se van metiendo como parámetros posicionales (`set -- "$@" "$linea"`). **NUNCA `eval` ni `sh -c` con el contenido del trabajo** (sería inyección de comandos).
+  4. Ejecutar `ffmpeg -nostdin ... "$@"`.
+  5. Si sale bien, escribir `<id>.done` (con el código 0); si falla, `<id>.err` con el código de salida y el final del stderr. Que el archivo de resultado también se escriba de forma atómica (temporal + `mv`).
+  6. Escribir una línea de log por trabajo en stdout (id, empieza/termina, código), para que se vea con `docker compose logs ffmpeg`.
+  7. Manejar **SIGTERM** con `trap` para que `docker compose down` pare rápido (y no esperar los 10 s y que lo mate con SIGKILL). Explícame por qué un `sh` como PID 1 no se para solo con SIGTERM y decide si además hace falta `init: true` en compose.
+- Que cree las carpetas que necesite si no existen (`mkdir -p`).
+
+### 3.3. La API: `services/ffmpeg_runner.py` (nuevo)
+
+- Una función `run_ffmpeg(args: list[str]) -> None` que ejecuta ffmpeg con esos argumentos (decide si la lista lleva o no el `"ffmpeg"` delante y sé coherente) y lanza **`FFmpegError`** si falla.
+- **`FFmpegError` pasa a vivir aquí**, pero **`from services.resize import FFmpegError` tiene que seguir funcionando** (re-export), para no romper ni el router ni los tests.
+- Dos modos, según `FFMPEG_MODE`:
+  - **`local`** (por defecto): `subprocess.run` como ahora. Así `uvicorn` en local en mi Mac sigue funcionando igual que en el ex4, y el `FileNotFoundError` si no hay ffmpeg se sigue propagando (el router lo convierte en 500).
+  - **`volume`**: escribe el archivo de trabajo **de forma atómica** (primero a un temporal en la misma carpeta y luego `os.replace` a `<id>.job`), espera a que aparezca `<id>.done` o `<id>.err` con un **timeout** (`FFMPEG_TIMEOUT`), lanza `FFmpegError` si hay error o timeout (con un mensaje claro que diga si es "el worker no responde"), y **limpia** sus archivos de la cola (también el `.job` si nadie lo llegó a reclamar).
+  - Un argumento con un salto de línea (`\n`) rompería el formato de "uno por línea": recházalo con un error claro antes de escribir nada.
+- Lee la configuración de las variables de entorno de forma que los tests puedan cambiarla fácilmente (por ejemplo leyéndolas al llamar, no al importar, o con un helper). Decide y explícamelo.
+- `services/resize.py` y `services/chroma.py` pasan a llamar a `run_ffmpeg` en vez de a `subprocess.run`. **El filtro y los argumentos NO cambian** (mismo `scale=iw/N:ih/N`, mismos `format=...,format=rgb24`), y que los mensajes de error sigan siendo igual de útiles.
+
+### 3.4. Carpetas de trabajo en el volumen (router)
+
+- En modo `volume`, la entrada y la salida de ffmpeg **tienen que estar dentro de `FFMPEG_SHARED_DIR`** (si no, el contenedor de FFmpeg no las ve). Adapta `_procesar_con_ffmpeg` de `app/routers/image.py` para que en ese modo cree su carpeta por petición ahí (por ejemplo `/data/work/<algo único>/` con `tempfile.mkdtemp(dir=...)`) y la borre siempre al acabar, aunque haya excepción. En modo `local` que siga como ahora (`TemporaryDirectory()` del sistema).
+- Que la lógica de "dónde va la carpeta temporal" no quede metida a mano en el router si cabe mejor en `services/` (por ejemplo un helper en `ffmpeg_runner.py`). Decide y explícamelo.
+- El comportamiento de los endpoints (códigos 200/400/422/500, PNG de respuesta) **no cambia**.
+
+### 3.5. Permisos (UID 1000)
+
+- FFmpeg corre como **UID 1000**. Para que los dos puedan leer y escribir en `/data`, haz que **la API también corra como 1000:1000**. Elige entre `user: "1000:1000"` en el compose o `USER` en el `Dockerfile` de la API, y explícame la elección (ojo, que la imagen de la API se sigue pudiendo usar sola como en el ex1).
+- Ojo con una cosa: un **volumen con nombre nuevo copia el contenido y los permisos de la carpeta de la primera imagen que lo monta**. Si la API llegara primero y en su imagen `/data` no existe o es de root, el volumen quedaría de root y el worker no podría escribir. Hazlo robusto (por ejemplo, creando también `/data` con dueño 1000 en la imagen de la API) y explícamelo bien, porque es justo el tipo de error que me puede salir en el Mac.
+
+### 3.6. Dockerfiles y `.dockerignore`
+
+- `ffmpeg/Dockerfile`: añade el `COPY` del `worker.sh` (con permisos de ejecución), sin cambiar `ENTRYPOINT`, `CMD`, `USER` ni `WORKDIR`.
+- `Dockerfile` de la API: solo lo necesario (lo de `/data` y el usuario, si lo pones ahí). **No le metas ffmpeg**: el ffmpeg lo pone el otro contenedor.
+- `.dockerignore`: revisa que `docker-compose.yml` y lo nuevo no entren donde no toca, y que el build context de `ffmpeg/` incluya `worker.sh`. Tócalo solo si hace falta y explícame por qué.
+
+### 3.7. El párrafo de justificación (IMPORTANTE)
+
+El enunciado dice que el párrafo que justifica la elección lo tengo que escribir **yo, sin IA**. Entonces:
+
+- Crea `EX5_JUSTIFICATION.md` solo con un título y un placeholder claro tipo: `TODO (Julio): párrafo escrito por mí, sin IA.`
+- **NO escribas el párrafo**, ni un borrador, ni puntos clave, ni pistas, ni frases sugeridas, **en ningún sitio**: ni en ese archivo, ni en tu respuesta, ni en `PROMPTS.md`, ni en comentarios.
+- En el EXPLÍCAMELO TODO sí me puedes explicar los hechos técnicos del diseño (como en los otros ejercicios), pero nada redactado como una justificación para copiar.
+
+### 3.8. Tests
+
+- Los **191 tests de antes tienen que seguir pasando**. Si los mocks de `test_resize.py` / `test_chroma.py` ya no sirven porque `subprocess.run` se llama desde otro sitio, actualízalos para que parcheen donde toca (por ejemplo `services.ffmpeg_runner.subprocess.run`), sin quitar lo que comprueban (el comando exacto, el error, el `FileNotFoundError`…).
+- Nuevo `tests/test_ffmpeg_runner.py`:
+  - Modo `local` con `subprocess` mockeado (comando, error → `FFmpegError`, `FileNotFoundError`).
+  - Modo `volume` en un `tmp_path`: simula el worker con un hilo que lee el `.job`, comprueba que hay un argumento por línea y escribe `.done` o `.err`; el caso de **timeout** (nadie responde, con un timeout corto); que se limpian los archivos; y el rechazo de argumentos con `\n`.
+  - Que `from services.resize import FFmpegError` sigue funcionando y es la misma clase.
+- **No escribas tests de los endpoints** (eso es el ex7).
+
+## 4. Cómo quiero el código
+
+- **Todo comentado** para que yo lo entienda: el compose, el `worker.sh` línea a línea, los Dockerfiles y el Python. Tengo que entender cada línea porque el profe nos puede preguntar.
+- Sigue **PEP8** (suma puntos), type hints y docstrings en todo lo público.
+- Pon el **link de la fuente en un comentario** de lo que saques de internet, sobre todo: la referencia del Compose file (services, volumes, `depends_on`, `entrypoint`, `user`, `environment`), la doc de volúmenes de Docker (lo de que un volumen nuevo copia el contenido/permisos de la imagen), `os.replace` (atomicidad), el `read` de POSIX sh, `trap`, y `tempfile.mkdtemp`.
+- Nada de bonus ni puntos extra.
+
+## 5. Verificación
+
+Tú no puedes hacer `docker build` (no tienes acceso al registro de imágenes), pero sí casi todo lo demás:
+
+- `python -m pytest -v`: los **191 de antes siguen pasando** + los nuevos. Enséñame el output.
+- `flake8 app services tests` sin errores.
+- `sh -n ffmpeg/worker.sh` y `shellcheck` si lo tienes (si no, dímelo).
+- **Simula el flujo del volumen de punta a punta en local**: una carpeta temporal que haga de `/data`, `worker.sh` corriendo contra ella con el ffmpeg local, y la API con uvicorn en modo `volume` (`FFMPEG_MODE=volume`, `FFMPEG_SHARED_DIR=<esa carpeta>`). Luego `curl` a `/image/resize` (con `s1/foto.jpeg`, `factor=4`) y a `/image/chroma` (`4:2:0`) → 200 y PNG correcto. Enséñame el log del worker, que la carpeta de cola y las de trabajo quedan limpias, y qué pasa si paras el worker (timeout → 500 con un mensaje claro).
+- Que el worker se para rápido con SIGTERM (`kill -TERM`).
+- `docker compose config` para validar el YAML (funciona sin internet).
+- Revisa los Dockerfiles y el compose **con muchísimo cuidado** (rutas, permisos, el bit de ejecución, el `entrypoint`), porque no los vas a poder construir tú.
+
+Luego dame los **comandos exactos para mi Mac**, paso a paso:
+
+1. Docker Desktop abierto. Parar lo viejo que ocupe el puerto 8000: el contenedor del ex1 (`docker rm -f practice1`) y el `uvicorn` local del ex4.
+2. `docker compose up --build` (la primera vez construye las dos imágenes).
+3. En otra terminal: `docker compose ps` (los dos servicios arriba) y `curl` a `/health`.
+4. Abrir `http://localhost:8000/docs` y ejecutar `/image/resize` (`s1/foto.jpeg`, `factor=4`) y `/image/chroma` (`4:2:0`): ahora la API corre en el contenedor y ffmpeg lo hace el contenedor de FFmpeg.
+5. `docker compose logs ffmpeg` para ver los trabajos procesados.
+6. Comprobar que el ex2 sigue funcionando: `docker run --rm practice1-ffmpeg -version` (o el nombre de imagen que toque, explícamelo).
+7. Capturas:
+   - `screenshots/p1/ex5_compose_up.png` (terminal con los dos servicios arriba / logs)
+   - `screenshots/p1/ex5_docs_resize.png` (la respuesta en `/docs`)
+   - `screenshots/p1/ex5_ffmpeg_logs.png` (el worker procesando los trabajos)
+8. `docker compose down` (y `docker compose down -v` si quiero borrar el volumen).
+- Y los errores típicos y cómo solucionarlos: puerto 8000 ocupado (contenedor viejo o uvicorn), permission denied en `/data` (volumen creado antes como root → `docker compose down -v`), timeout (el worker no está corriendo), que el primer build tarde, que `worker.sh` no tenga permisos de ejecución…
+
+## 6. EXPLÍCAMELO TODO (esto es lo más importante)
+
+Cuando acabes, quiero una sección súper bien explicada, como si fueras mi profe, con:
+
+- **Cada archivo que has creado o cambiado**: para qué sirve y cómo encaja en el proyecto.
+- Y también:
+  - Qué es **docker compose**: servicios, la red que crea por defecto (y que aquí no la usamos para hablar), volúmenes, `build`, `ports`, `environment`, `depends_on` y sus límites.
+  - **Volumen con nombre vs bind mount** (`-v "$PWD":/data` del ex2), y por qué aquí uno con nombre.
+  - **Cómo funciona la cola paso a paso**: desde que llega la petición a la API hasta que vuelve el PNG (qué archivo escribe quién y cuándo).
+  - Por qué la **escritura atómica** (`os.replace`) y el **reclamo atómico** (`mv`), y qué pasaría sin ellos.
+  - Por qué **un argumento por línea y nada de `eval`** (inyección de comandos), con un ejemplo de lo que podría pasar.
+  - **Modo `local` vs modo `volume`**: por qué los dos y cuándo se usa cada uno.
+  - Los **permisos con UID 1000** y lo de que el volumen copia los permisos de la primera imagen.
+  - Lo de **SIGTERM, PID 1 y `trap`**.
+  - **Cómo ver los logs** de cada servicio.
+  - **Alternativas que había**, con sus pros y contras como hechos neutros: mini servidor HTTP en el contenedor de FFmpeg, montar el **socket de Docker** en la API (y por qué el socket es un riesgo de seguridad), una cola de verdad (Redis, RabbitMQ…).
+- **2-3 preguntas que me podría hacer el profe** sobre este ejercicio, con sus respuestas.
+
+Todo bien estructurado, con títulos, para que lo pueda repasar después. Y recuerda: **nada del párrafo de justificación** (ver 3.7).
+
+## 7. Git
+
+- Haz **commits pequeños y lógicos**, nunca uno gigante con todo. Mensajes en inglés, estilo conventional commits. Por ejemplo:
+  - `feat(services): add ffmpeg runner with local and volume modes`
+  - `refactor(services): use ffmpeg runner in resize and chroma`
+  - `test: add tests for services.ffmpeg_runner`
+  - `feat(ffmpeg): add job worker script for shared-volume queue`
+  - `feat(api): create work dirs in shared volume`
+  - `build: add docker-compose with shared volume`
+  - `docs: add placeholder for ex5 justification`
+  - `docs: add ex5 prompt to PROMPTS.md`
+- **No hagas push**, solo commits en local. El push lo hago yo.
+- No subas imágenes ni nada pesado (ni los scripts o carpetas de la simulación local).
+
+## 8. PROMPTS.md
+
+Añade al final de `PROMPTS.md` una sección nueva con la misma estructura que las del ex1–ex4:
+
+```markdown
+## Ejercicio 5 – docker-compose
+
+### Prompt
+(este prompt entero, tal cual, sin cambiar nada)
+
+### Qué hizo la IA
+(resumen corto: docker-compose.yml con el volumen compartido, worker.sh y la cola de archivos, services/ffmpeg_runner.py con los modos local/volume, cambios en resize/chroma y en el router, permisos UID 1000, tests nuevos; y que el párrafo de justificación lo escribo yo, la IA solo dejó el placeholder)
+
+### Qué tuve que arreglar a mano
+TODO (Julio): rellenar después de probarlo en mi Mac.
+
+### Cómo lo he verificado
+(output de pytest, flake8, sh -n/shellcheck, la simulación local de punta a punta y docker compose config + "capturas en screenshots/p1/ex5_compose_up.png, ex5_docs_resize.png y ex5_ffmpeg_logs.png")
+```
+
+- Pega **este prompt literal** en la parte de "Prompt" (igual que en los anteriores, dentro de un bloque `~~~~markdown`).
+
+## 9. Si algo no está claro
+
+Si hay algo ambiguo, toma tú una decisión razonable y explícame por qué la has tomado. Pero no te inventes requisitos que no están en el enunciado ni adelantes ejercicios siguientes (nada de `/battle`, ni tests de endpoints, ni coverage, ni README, ni CI, ni protecciones del ex10).
+
+¡Gracias!
+~~~~
+
+### Qué hizo la IA
+
+- **`docker-compose.yml`** (nuevo, sin `version:`): `name: practice1`
+  (imágenes `practice1-api` y `practice1-ffmpeg`, la misma que la del ex2),
+  servicio `api` (`build: .`, `8000:8000`, `FFMPEG_MODE=volume`,
+  `FFMPEG_SHARED_DIR=/data`, `FFMPEG_TIMEOUT=30`, `depends_on: ffmpeg`) y
+  servicio `ffmpeg` (`build: ./ffmpeg`, `entrypoint` sobrescrito a
+  `/usr/local/bin/worker.sh`, sin puertos). Volumen con nombre
+  `shared-data` montado en `/data` en los dos. Sin `init: true` (el worker
+  maneja SIGTERM con `trap`).
+- **`ffmpeg/worker.sh`** (nuevo, POSIX `sh`, bit de ejecución en git): cada
+  0.5 s busca `<id>.job` en `$FFMPEG_JOBS_DIR` (por defecto `/data/jobs`),
+  lo reclama con `mv` a `<id>.running`, lee un argumento por línea con
+  `while IFS= read -r` + `set -- "$@" "$linea"` (sin `eval` ni `sh -c`),
+  ejecuta `ffmpeg -nostdin "$@"` y deja `<id>.done` o `<id>.err` (código +
+  últimas 5 líneas del stderr) con temporal + `mv`. Una línea de log por
+  trabajo; `trap` de TERM/INT con `sleep & wait` para parar al momento; si
+  la API ya se ha rendido (borró el `.running`), descarta el resultado.
+  `ffmpeg/Dockerfile`: solo un `COPY --chmod=0755 worker.sh
+  /usr/local/bin/worker.sh`; `ENTRYPOINT`, `CMD`, `USER` y `WORKDIR` igual.
+- **`services/ffmpeg_runner.py`** (nuevo): `run_ffmpeg(args, *, context="")`
+  (los `args` van SIN `"ffmpeg"` delante) con modo `local` (por defecto,
+  `subprocess.run` como antes, el `FileNotFoundError` se propaga) y modo
+  `volume` (escribe `<id>.job.tmp` + `os.replace` a `<id>.job`, espera
+  `.done`/`.err` con `FFMPEG_TIMEOUT`, limpia siempre la cola). Rechaza
+  argumentos con `\n` (o nulos) antes de hacer nada, en los dos modos.
+  `FFmpegError` vive aquí (re-exportada en `services/resize.py` con
+  `__all__`) y hay una subclase `FFmpegTimeoutError` para "el worker no
+  responde". La configuración se lee de las variables al llamar (helpers
+  `get_mode`, `get_shared_dir`, `get_timeout`). Helper
+  `ffmpeg_work_dir()`: carpeta por petición en el temporal del sistema
+  (local) o en `$FFMPEG_SHARED_DIR/work/` con `tempfile.mkdtemp` (volume),
+  borrada siempre.
+- **`services/resize.py` y `services/chroma.py`** llaman a `run_ffmpeg`; los
+  argumentos, el filtro y los mensajes de error son los mismos que en el ex4.
+- **`app/routers/image.py`**: `_procesar_con_ffmpeg` usa `ffmpeg_work_dir()`
+  y da un 500 con "El worker de ffmpeg no responde (timeout)..." si salta
+  `FFmpegTimeoutError`. Los códigos y el PNG no cambian.
+- **Permisos**: el `Dockerfile` de la API crea el usuario 1000:1000 y `/data`
+  (dueño 1000) y pone `USER 1000:1000`, así los dos contenedores tienen el
+  mismo UID y un volumen nuevo queda de 1000 lo monte quien lo monte primero.
+- **Tests**: los mocks de `test_resize.py`/`test_chroma.py` parchean ahora
+  `services.ffmpeg_runner.subprocess.run` (mismas comprobaciones);
+  `conftest.py` tiene una fixture `autouse` que borra las `FFMPEG_*` para
+  que todos los tests empiecen en modo local; nuevo
+  `tests/test_ffmpeg_runner.py` (28 tests: modo local mockeado, modo volume
+  con un hilo que hace de worker, timeouts, limpieza, rechazo de `\n`,
+  re-export de `FFmpegError`, `ffmpeg_work_dir`).
+- **Párrafo de justificación**: lo escribo yo, sin IA. La IA solo creó
+  `EX5_JUSTIFICATION.md` con el título y el placeholder.
+
+### Qué tuve que arreglar a mano
+
+Nada en el código: `docker compose up --build` funcionó a la primera en mi Mac (Apple Silicon). Se construyeron las dos imágenes, el worker arrancó vigilando `/data/jobs`, y `POST /image/resize` desde `/docs` devolvió 200 con el PNG; en `docker compose logs ffmpeg` se ve el trabajo (`empieza (6 argumentos)` → `termina código=0`). Antes tuve que liberar el puerto 8000 (parar el uvicorn local del ex4 y el contenedor viejo del ex1).
+
+### Cómo lo he verificado
+
+Verificación en el entorno de la IA (Python 3.13, ffmpeg 6.1.1, Docker 29
+sin acceso al registro de imágenes):
+
+```text
+$ python -m pytest -v
+...
+============================= 219 passed in 6.18s ==============================
+(los 191 de antes + 28 de tests/test_ffmpeg_runner.py)
+
+$ flake8 app services tests
+(sin errores -> PEP8 OK)
+
+$ sh -n ffmpeg/worker.sh && shellcheck -s sh ffmpeg/worker.sh
+(sin errores; ShellCheck 0.11.0)
+
+$ docker compose config
+(YAML válido: proyecto practice1, volumen practice1_shared-data,
+ depends_on ffmpeg -> condition: service_started, entrypoint del worker)
+$ docker compose config --images
+practice1-api
+practice1-ffmpeg
+
+# Simulación del flujo del volumen en local (sin Docker):
+# /tmp/sim_data hace de /data, worker.sh con el ffmpeg local y
+# uvicorn con FFMPEG_MODE=volume FFMPEG_SHARED_DIR=/tmp/sim_data
+$ curl -F file=@s1/foto.jpeg -F factor=4 .../image/resize
+HTTP 200 image/png 145838 bytes -> PNG 284x290
+$ curl -F file=@s1/foto.jpeg -F mode=4:2:0 .../image/chroma
+HTTP 200 image/png 976992 bytes -> PNG 1138x1161
+(mismos bytes que en el ex4 con ffmpeg en local)
+log del worker:
+  [worker] arrancado, vigilando /tmp/sim_data/jobs
+  [worker] b311be96... empieza (6 argumentos)
+  [worker] b311be96... termina código=0
+  [worker] 9508a4e4... empieza (6 argumentos)
+  [worker] 9508a4e4... termina código=0
+carpeta compartida al acabar: solo jobs/ y work/ vacías
+6 peticiones en paralelo -> 6 x 200, cola vacía
+kill -TERM al worker -> parado en 5 ms ("señal recibida, saliendo")
+petición con el worker parado (FFMPEG_TIMEOUT=5):
+  {"detail":"El worker de ffmpeg no responde (timeout). ¿Está arrancado
+  el contenedor de ffmpeg?"}  [HTTP 500] en 5.04 s, cola vacía
+sh sin trap como PID 1 de un PID namespace -> ignora SIGTERM;
+worker.sh como PID 1 -> se para en 3 ms
+
+# docker compose de verdad, pero con imágenes base SUSTITUTAS (sin acceso
+# al registro: una imagen local hecha con el sistema de la IA, etiquetada
+# como debian:bookworm-slim y python:3.13-slim). Prueba los Dockerfiles,
+# el compose, el volumen y los permisos, no las imágenes oficiales.
+$ docker compose up -d && docker compose ps     -> api y ffmpeg "Up"
+$ docker run --rm practice1-ffmpeg -version     -> ffmpeg version ...
+  (Entrypoint ["ffmpeg"], Cmd ["-version"], User 1000:1000)
+resize factor=4 -> 200 (145838 bytes); chroma 4:2:0 -> 200 (976992 bytes)
+volumen: /data de 1000:1000 (también si la API lo monta primero)
+docker compose stop ffmpeg -> 0.19 s; resize -> 500 "no responde" a los 30 s
+docker compose down -> 0.73 s
+```
+
+Capturas en `screenshots/p1/ex5_compose_up.png`, `ex5_docs_resize.png` y
+`ex5_ffmpeg_logs.png`.

@@ -1,4 +1,4 @@
-"""Submuestreo de croma (4:4:4 / 4:2:2 / 4:2:0) con FFmpeg vía ``subprocess``.
+"""Submuestreo de croma (4:4:4 / 4:2:2 / 4:2:0) con FFmpeg vía ``run_ffmpeg``.
 
 Es la idea del ex3 del S1 ("chroma lie"): allí exportábamos la foto a
 ``.yuv`` crudo con ``-pix_fmt yuv420p`` etc. para comparar tamaños. Aquí
@@ -41,17 +41,20 @@ Fuentes:
       ("auto-inserted scaler"):
       https://ffmpeg.org/ffmpeg-filters.html#Filtergraph-description
     - Submuestreo de croma: https://en.wikipedia.org/wiki/Chroma_subsampling
-    - ``subprocess.run``:
-      https://docs.python.org/3/library/subprocess.html#subprocess.run
+
+Ejercicio 5: ya no llama a ``subprocess.run`` directamente, sino a
+``services.ffmpeg_runner.run_ffmpeg`` (en local o a través del contenedor
+de FFmpeg según ``FFMPEG_MODE``). Los filtros y los argumentos son los
+mismos, y los fallos siguen siendo ``FFmpegError`` (la misma clase que se
+importa de ``services.resize``).
 """
 
-import subprocess
 from pathlib import Path
 
-# Reutilizamos la excepción de resize.py en vez de crear otra: así la API
-# puede capturar "cualquier fallo de ffmpeg" con un solo tipo. Se deja en
-# resize.py para no romper los imports ni los tests que ya existen.
-from services.resize import FFmpegError
+# run_ffmpeg ejecuta ffmpeg y lanza FFmpegError (de services.ffmpeg_runner,
+# re-exportada en services.resize) si falla: así la API puede capturar
+# "cualquier fallo de ffmpeg" con un solo tipo.
+from services.ffmpeg_runner import run_ffmpeg
 
 # Modo de submuestreo (como lo escribimos en clase) -> formato de píxel
 # planar de 8 bits de FFmpeg:
@@ -93,7 +96,10 @@ def subsample_chroma(input_path: str | Path, output_path: str | Path,
             que no es una imagen, ruta que no existe...). El mensaje
             incluye el final del stderr de ffmpeg.
         FileNotFoundError: Si el ejecutable ``ffmpeg`` no está instalado
-            (lo lanza el propio ``subprocess.run``).
+            (modo ``local``; lo lanza ``subprocess.run`` dentro de
+            ``run_ffmpeg``).
+        FFmpegTimeoutError: (modo ``volume``) si el worker del contenedor
+            de FFmpeg no responde a tiempo (es un ``FFmpegError``).
     """
     # Validamos el modo antes de nada: un modo raro no debe llegar a ffmpeg.
     if mode not in PIX_FMTS:
@@ -105,17 +111,12 @@ def subsample_chroma(input_path: str | Path, output_path: str | Path,
     # Cadena de filtros: primero al YUV submuestreado y después a RGB.
     # Ver el docstring del módulo: los dos "format" fuerzan el viaje real.
     filtros = "format=" + pix_fmt + ",format=rgb24"
-    # Comando como lista (sin shell), igual que en resize.py.
-    cmd = ["ffmpeg", "-y", "-i", str(input_path), "-vf", filtros,
-           str(output_path)]
-    # capture_output + text: guardamos el stderr para el mensaje de error.
-    resultado = subprocess.run(cmd, capture_output=True, text=True)
-    if resultado.returncode != 0:
-        # Las últimas líneas del stderr suelen decir el motivo real.
-        ultimas = "\n".join(resultado.stderr.strip().splitlines()[-5:])
-        raise FFmpegError(
-            f"ffmpeg falló (código {resultado.returncode}) al submuestrear "
-            f"a {mode} ({pix_fmt}) {input_path!s} -> {output_path!s}:\n"
-            f"{ultimas}"
-        )
+    # Argumentos como lista (sin shell y sin "ffmpeg" delante), igual que
+    # en resize.py.
+    args = ["-y", "-i", str(input_path), "-vf", filtros, str(output_path)]
+    # Si ffmpeg falla, run_ffmpeg lanza FFmpegError con el código, este
+    # contexto (modo y formato) y el final del stderr (mismo mensaje que
+    # en el ex4).
+    run_ffmpeg(args, context=f"al submuestrear a {mode} ({pix_fmt}) "
+                             f"{input_path!s} -> {output_path!s}")
     return Path(output_path)

@@ -10,6 +10,12 @@ Aquí NO hay comandos de ffmpeg: ``services/resize.py`` y
 2. Guarda la imagen en una carpeta temporal y llama al servicio.
 3. Lee el PNG resultante y lo devuelve; si ffmpeg falla -> 500.
 
+Ejercicio 5: la carpeta temporal la da ``ffmpeg_work_dir()`` de
+``services/ffmpeg_runner.py``. En modo ``local`` es la del sistema (como en
+el ex4); en modo ``volume`` (docker-compose) está dentro del volumen
+compartido, porque si no el contenedor de FFmpeg no vería los archivos.
+Los códigos de respuesta (200/400/422/500) y el PNG no cambian.
+
 Fuentes:
     - Request Files (``UploadFile``, ``File``):
       https://fastapi.tiangolo.com/tutorial/request-files/
@@ -27,13 +33,14 @@ Fuentes:
       https://fastapi.tiangolo.com/tutorial/bigger-applications/
     - Enums en parámetros:
       https://fastapi.tiangolo.com/tutorial/path-params/#predefined-values
-    - ``tempfile.TemporaryDirectory``:
+    - ``tempfile.TemporaryDirectory`` (modo local) y ``tempfile.mkdtemp``
+      (modo volume), usados dentro de ``ffmpeg_work_dir``:
       https://docs.python.org/3/library/tempfile.html#tempfile.TemporaryDirectory
+      https://docs.python.org/3/library/tempfile.html#tempfile.mkdtemp
     - Comprobar que un archivo es una imagen con Pillow (``Image.open`` +
       ``load``): https://pillow.readthedocs.io/en/stable/reference/Image.html
 """
 
-import tempfile
 from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
@@ -45,6 +52,7 @@ from PIL import Image
 
 from app.schemas import ChromaMode
 from services.chroma import subsample_chroma
+from services.ffmpeg_runner import FFmpegTimeoutError, ffmpeg_work_dir
 from services.resize import FFmpegError, resize
 
 # prefix="/image": las rutas quedan como /image/resize y /image/chroma.
@@ -115,21 +123,35 @@ def _procesar_con_ffmpeg(datos: bytes,
         Los bytes del PNG de salida.
 
     Raises:
-        HTTPException: 500 si ffmpeg falla o no está instalado.
+        HTTPException: 500 si ffmpeg falla, no está instalado o (modo
+            ``volume``) el worker del contenedor de FFmpeg no responde.
     """
-    # TemporaryDirectory crea una carpeta en el directorio temporal del
-    # sistema (/tmp en Linux, /var/folders/... en macOS), NUNCA dentro del
-    # repo, y al salir del "with" la borra con todo lo que tenga dentro,
-    # aunque haya habido una excepción.
-    with tempfile.TemporaryDirectory() as carpeta:
+    # ffmpeg_work_dir() da una carpeta nueva solo para esta petición y al
+    # salir del "with" la borra con todo lo que tenga dentro, aunque haya
+    # habido una excepción (también el HTTPException de abajo). Dónde la
+    # crea depende del modo (ver services/ffmpeg_runner.py):
+    #   - local:  en el temporal del sistema (/tmp, /var/folders/...).
+    #   - volume: en $FFMPEG_SHARED_DIR/work/req-XXXX/, dentro del volumen
+    #             compartido, para que el contenedor de FFmpeg la vea en la
+    #             misma ruta.
+    # Nunca dentro del repo.
+    with ffmpeg_work_dir() as carpeta:
         # Nombres fijos: no usamos el nombre que manda el cliente.
         # ffmpeg detecta el formato de entrada mirando el contenido, así
         # que la entrada no necesita extensión; la salida sí (.png -> PNG).
-        entrada = Path(carpeta) / "entrada"
-        salida = Path(carpeta) / "salida.png"
+        entrada = carpeta / "entrada"
+        salida = carpeta / "salida.png"
         entrada.write_bytes(datos)
         try:
             servicio(entrada, salida)
+        except FFmpegTimeoutError:
+            # Va ANTES que FFmpegError porque es una subclase suya: si no,
+            # el except de FFmpegError la capturaría primero.
+            raise HTTPException(
+                status_code=500,
+                detail="El worker de ffmpeg no responde (timeout). "
+                       "¿Está arrancado el contenedor de ffmpeg?",
+            )
         except FFmpegError:
             raise HTTPException(
                 status_code=500,

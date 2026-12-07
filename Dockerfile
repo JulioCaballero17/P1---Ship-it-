@@ -3,6 +3,13 @@
 # Construir:  docker build -t practice1 .
 # Ejecutar:   docker run --rm -p 8000:8000 --name practice1 practice1
 #
+# Ejercicio 5: con "docker compose up" esta imagen es el servicio "api"
+# (imagen practice1-api). Desde el ex5 corre como el usuario 1000:1000 (el
+# mismo UID que el contenedor de FFmpeg) y trae la carpeta /data, donde se
+# monta el volumen compartido. Se sigue pudiendo usar sola como arriba.
+# OJO: esta imagen NO tiene ffmpeg; en compose lo ejecuta el otro
+# contenedor (y usada sola, /image/* da 500 "ffmpeg no está instalado").
+#
 # Fuentes:
 #   - FastAPI en contenedores: https://fastapi.tiangolo.com/deployment/docker/
 #   - Referencia del Dockerfile: https://docs.docker.com/reference/dockerfile/
@@ -41,6 +48,39 @@ COPY ./app ./app
 #    En el ejercicio 4 la API hará "from services... import ...", así que el
 #    paquete tiene que estar dentro de la imagen, al lado de app/ (/code).
 COPY ./services ./services
+
+# 4) Ejercicio 5: usuario no root con UID/GID 1000 y la carpeta /data.
+#    - useradd --uid 1000 --user-group -> usuario "api" con UID 1000 y su
+#      grupo (GID 1000), los MISMOS números que el usuario del contenedor de
+#      FFmpeg. En Linux los permisos van por número, no por nombre: así los
+#      dos contenedores pueden leer y escribir los archivos del otro en el
+#      volumen (las carpetas de mkdtemp son 0700, solo para su dueño).
+#    - --no-create-home / --shell /usr/sbin/nologin: no es un usuario para
+#      iniciar sesión, igual que en ffmpeg/Dockerfile.
+#    - mkdir -p /data + chown 1000:1000 -> /data existe en la imagen y es
+#      del UID 1000. Importante: cuando un volumen con nombre NUEVO (vacío)
+#      se monta por primera vez, Docker le copia el contenido Y el dueño y
+#      los permisos de esa carpeta de la imagen. Si esta imagen no tuviera
+#      /data (o fuera de root) y la API montara el volumen antes que
+#      FFmpeg, el volumen quedaría de root y el worker (UID 1000) no podría
+#      escribir. Con /data de 1000 en LAS DOS imágenes da igual cuál llegue
+#      primero.
+#      https://docs.docker.com/engine/storage/volumes/#populate-a-volume-using-a-container
+#    Se hace como root (todavía no hemos cambiado de usuario).
+#    https://docs.docker.com/build/building/best-practices/#user
+RUN useradd --uid 1000 --user-group --no-create-home \
+        --shell /usr/sbin/nologin api \
+    && mkdir -p /data \
+    && chown 1000:1000 /data
+
+# A partir de aquí (y al arrancar uvicorn) se corre como 1000:1000, no
+# como root. Los archivos de /code son de root pero con permisos de
+# lectura para todos, así que la API los puede leer (no necesita
+# escribirlos: PYTHONDONTWRITEBYTECODE=1 evita los .pyc). En modo local,
+# los temporales van a /tmp, donde puede escribir cualquiera.
+# UID:GID numérico como en ffmpeg/Dockerfile (hadolint DL3066).
+# https://docs.docker.com/reference/dockerfile/#user
+USER 1000:1000
 
 # Documenta que la app escucha en el puerto 8000 del contenedor.
 # OJO: no abre el puerto hacia el Mac; eso lo hace "-p 8000:8000" en docker run.

@@ -1,0 +1,122 @@
+# docker-compose.yml de practice1 (JPEG as a Service) – ejercicio 5.
+#
+# Lanza los DOS contenedores y los hace colaborar:
+#   - api:    la API de FastAPI (Dockerfile de la raíz). No tiene ffmpeg.
+#   - ffmpeg: el contenedor de FFmpeg (ffmpeg/Dockerfile) con el worker
+#             ffmpeg/worker.sh, que ejecuta los trabajos que deja la API.
+# Se comunican por un VOLUMEN COMPARTIDO (shared-data, montado en /data en
+# los dos) con una cola de trabajos basada en archivos:
+#   /data/jobs/<id>.job   argumentos de ffmpeg, uno por línea (API)
+#   /data/jobs/<id>.done  / <id>.err   resultado (worker)
+#   /data/work/req-XXXX/  entrada y salida.png de cada petición (API)
+# (Detalles del protocolo: services/ffmpeg_runner.py y ffmpeg/worker.sh.)
+#
+# Uso (desde la raíz del repo):
+#   docker compose up --build    construir las imágenes y arrancar
+#   docker compose logs ffmpeg   ver los trabajos que procesa el worker
+#   docker compose down          parar y borrar los contenedores
+#   docker compose down -v       ... y además borrar el volumen
+#
+# Formato: Compose Specification actual, SIN la clave "version:" (está
+# obsoleta; Compose v2 la ignora y avisa).
+# Fuentes:
+#   - Referencia del archivo Compose:
+#     https://docs.docker.com/reference/compose-file/
+#   - Clave "version" obsoleta:
+#     https://docs.docker.com/reference/compose-file/version-and-name/
+#   - Servicios (build, ports, environment, volumes, depends_on, entrypoint,
+#     user, init): https://docs.docker.com/reference/compose-file/services/
+#   - Volúmenes con nombre (sección "volumes" de arriba del todo):
+#     https://docs.docker.com/reference/compose-file/volumes/
+#   - Volúmenes de Docker (un volumen nuevo copia el contenido y los
+#     permisos de la carpeta de la imagen):
+#     https://docs.docker.com/engine/storage/volumes/
+
+# Nombre del PROYECTO. Por defecto sería el nombre de la carpeta del repo
+# (en minúsculas y sin caracteres raros), así que cambiaría según dónde lo
+# clones. Fijándolo:
+#   - contenedores: practice1-api-1 y practice1-ffmpeg-1
+#   - volumen:      practice1_shared-data
+#   - imágenes:     practice1-api y practice1-ffmpeg (<proyecto>-<servicio>)
+# practice1-ffmpeg es justo el nombre de la imagen del ex2: compose la
+# vuelve a construir (con el worker dentro y el mismo ENTRYPOINT), así que
+# "docker run --rm practice1-ffmpeg -version" sigue funcionando igual. La
+# imagen "practice1" del ex1 no se toca (la de compose es practice1-api).
+# https://docs.docker.com/reference/compose-file/version-and-name/#name-top-level-element
+name: practice1
+
+services:
+  # ---------------------------------------------------------------- API --
+  api:
+    # Construir con el Dockerfile de la raíz (build context = ".").
+    # https://docs.docker.com/reference/compose-file/build/
+    build: .
+    # Puerto del Mac 8000 -> puerto 8000 del contenedor (uvicorn).
+    # Formato "HOST:CONTENEDOR", entre comillas (recomendación de la doc:
+    # YAML puede leer mal algunos "números:números" sin comillas).
+    ports:
+      - "8000:8000"
+    # Configuración de services/ffmpeg_runner.py (se lee al llamar):
+    #   FFMPEG_MODE=volume      -> no ejecutar ffmpeg aquí: mandar el
+    #                              trabajo al worker por el volumen.
+    #   FFMPEG_SHARED_DIR=/data -> dónde está montado el volumen.
+    #   FFMPEG_TIMEOUT=30       -> segundos que se espera al worker antes
+    #                              de dar un 500 "el worker no responde".
+    # Los valores van entre comillas para que YAML los pase como texto.
+    environment:
+      FFMPEG_MODE: "volume"
+      FFMPEG_SHARED_DIR: "/data"
+      FFMPEG_TIMEOUT: "30"
+    # Volumen con nombre "shared-data" montado en /data. MISMA ruta que en
+    # el servicio ffmpeg: una ruta que escribe la API
+    # (/data/work/req-XXXX/entrada) vale tal cual en el otro contenedor.
+    volumes:
+      - shared-data:/data
+    # Orden de arranque: compose crea y arranca "ffmpeg" ANTES que "api"
+    # (y al hacer "down" para "api" antes). OJO, solo garantiza que el
+    # contenedor se ha ARRANCADO, no que el worker esté LISTO. Aquí da
+    # igual: si la API manda un trabajo antes de que el worker mire la
+    # cola, el .job espera en el volumen y se procesa cuando el worker
+    # arranca (si tarda más de FFMPEG_TIMEOUT, 500 claro). Para esperar a
+    # "listo" haría falta un healthcheck + "condition: service_healthy".
+    # https://docs.docker.com/compose/how-tos/startup-order/
+    depends_on:
+      - ffmpeg
+    # Usuario: NO se pone "user:" aquí; la imagen de la API ya trae
+    # "USER 1000:1000" en su Dockerfile (así también corre como 1000 si se
+    # usa sola, como en el ex1).
+
+  # ------------------------------------------------------------- FFmpeg --
+  ffmpeg:
+    # Construir con ffmpeg/Dockerfile (build context = carpeta ffmpeg/,
+    # que es donde está worker.sh).
+    build: ./ffmpeg
+    # Sobrescribe el ENTRYPOINT ["ffmpeg"] de la imagen para lanzar el
+    # worker. Cuando compose pone "entrypoint", IGNORA también el CMD de la
+    # imagen (["-version"]), así que el worker arranca sin argumentos (no
+    # recibe "-version"). La imagen sigue siendo "ffmpeg" si se usa sola.
+    # Forma de lista (exec): worker.sh es el proceso principal (PID 1) y
+    # recibe directamente el SIGTERM de "docker compose down".
+    # https://docs.docker.com/reference/compose-file/services/#entrypoint
+    entrypoint: ["/usr/local/bin/worker.sh"]
+    # Carpeta de la cola que vigila el worker (es su valor por defecto; se
+    # pone explícito para que se vea que coincide con
+    # FFMPEG_SHARED_DIR/jobs de la API).
+    environment:
+      FFMPEG_JOBS_DIR: "/data/jobs"
+    # El mismo volumen, en la misma ruta.
+    volumes:
+      - shared-data:/data
+    # Sin "ports": nadie de fuera tiene que hablar con este contenedor; la
+    # API le habla por el volumen. Tampoco "user:": la imagen ya tiene
+    # "USER 1000:1000".
+    # Sin "init: true": worker.sh maneja SIGTERM con "trap" y espera a sus
+    # propios hijos (wait), así que no hace falta un init (tini) delante.
+
+# Volúmenes con nombre del proyecto. Docker lo crea la primera vez (como
+# practice1_shared-data) y lo GUARDA entre "up" y "down"; solo se borra con
+# "docker compose down -v". Al estar vacío, la primera vez que se monta se
+# rellena con el contenido, dueño y permisos de /data de la imagen (en las
+# dos imágenes /data es del UID 1000).
+volumes:
+  shared-data:
