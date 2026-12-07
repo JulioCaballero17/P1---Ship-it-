@@ -333,7 +333,7 @@ Si hay algo ambiguo, toma tú una decisión razonable y explícame por qué la h
 
 ### Qué tuve que arreglar a mano
 
-TODO (Julio): rellenar después de probarlo en mi Mac.
+Nada en el código: el Dockerfile funcionó a la primera en mi Mac (Apple Silicon, arm64). `docker build` y `docker run --rm practice1-ffmpeg -version` salieron bien (FFmpeg 5.1.9 de Debian 12, compilado para arm64).
 
 ### Cómo lo he verificado
 
