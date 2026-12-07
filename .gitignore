@@ -1,0 +1,20 @@
+# .gitignore: archivos que Git no debe seguir ni subir al repo.
+# Solo ignora basura generada automáticamente; las imágenes del S1 que ya
+# están en el repo NO se ignoran.
+# Fuente: https://git-scm.com/docs/gitignore
+
+# Cachés de Python y de pytest
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Entornos virtuales
+venv/
+.venv/
+env/
+
+# Variables de entorno / secretos
+.env
+
+# Archivos del sistema (Mac)
+.DS_Store
