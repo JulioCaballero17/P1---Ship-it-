@@ -21,11 +21,11 @@ env/
 # --- Archivos del sistema (Mac) ---
 **/.DS_Store
 
-# --- Carpetas de resultados del seminario S1 ---
-ex3 - original-chroma-luma/
-ex3 - yuv outputs/
-ex4 - resized images/
-ex8 - comparision/
+# --- Seminario S1 original (ejercicio 3: todo se movió a s1/) ---
+# Script, imágenes y carpetas de resultados del S1: solo son referencia y la
+# API no los necesita. Sustituye a las 4 carpetas "ex..." que había antes en
+# la raíz (esas rutas ya no existen).
+s1/
 
 # --- Capturas de pantalla de las entregas ---
 screenshots/
