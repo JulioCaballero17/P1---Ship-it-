@@ -694,3 +694,313 @@ $ tree -I '*.png|*.jpg|*.jpeg|*.yuv|__pycache__' --dirsfirst
 
 Captura de la estructura en `screenshots/p1/ex3_structure.png` y de
 `pytest -v` en `screenshots/p1/ex3_tests.png`.
+
+## Ejercicio 4 – Cuatro endpoints
+
+### Prompt
+
+~~~~markdown
+# P1 "Ship it! JPEG as a Service" – Ejercicio 4: Cuatro endpoints
+
+Hola! Seguimos con la práctica. Te pongo en contexto rápido y luego te explico qué quiero, ¿vale?
+
+## 1. Contexto del proyecto
+
+Estoy haciendo la práctica P1 de la asignatura de codificación de vídeo de la UPF, que se llama **"Ship it! JPEG as a Service"**. La idea es coger lo que hicimos en el seminario S1 ("Build your own JPEG") y convertirlo poco a poco en una API de verdad, con FastAPI y Docker.
+
+Los **ejercicios 1, 2 y 3 ya están hechos** y commiteados en esta rama (`Julio-Caballero`). Ahora mismo el repo tiene:
+
+- `app/` (`__init__.py`, `main.py`): la API de FastAPI con un único endpoint `GET /health`.
+- `services/`: el S1 migrado, sin efectos secundarios al importar. Lo que vas a usar sobre todo:
+  - `color.py`: `ColorTranslator.rgb_to_yuv(r, g, b)` / `yuv_to_rgb(y, u, v)` (estáticos, devuelven floats **sin redondear ni recortar**: el rojo puro da V = 255.5, y eso es a propósito, R5 del review).
+  - `resize.py`: `resize(input_path, output_path, factor)` con ffmpeg vía `subprocess` (filtro `scale=iw/N:ih/N`), y la excepción `FFmpegError` si ffmpeg devuelve != 0.
+  - `mini_jpeg.py`: `load_grayscale(path)`, `crop_to_multiple_of_8(img)`, `compress(img, q)` → `MiniJpegResult(reconstruction, rle_pairs, psnr)`. Ojo: es **solo en gris** y `q` fuera de 1..100 lanza `ValueError`.
+  - `metrics.py` (`mse`, `psnr`, que devuelve `inf` si MSE = 0), `zigzag.py`, `dct.py`, `rle.py`, `dwt.py`.
+- `tests/`: 166 tests pasando (uno por módulo de `services/`; `test_resize.py` mockea `subprocess.run` y tiene un test real con `skipif` si no hay ffmpeg). `pytest.ini`.
+- `requirements.txt` (fastapi, uvicorn, numpy, scipy, pillow, PyWavelets, versiones fijadas) y `requirements-dev.txt` (`-r requirements.txt` + pytest + flake8).
+- `Dockerfile` en la raíz (`python:3.13-slim`, copia `requirements.txt`, `app/` y `services/`) y `ffmpeg/Dockerfile` (el contenedor de FFmpeg del ex2: Debian + ffmpeg, `ENTRYPOINT ["ffmpeg"]`, `WORKDIR /data`).
+- `s1/` con el S1 original (`first_seminar.py`, `foto.jpeg`…), `PROMPTS.md` (con las secciones del ex1, ex2 y ex3: **míratelas**, la del ex4 tiene que seguir la misma estructura), `screenshots/p1/`.
+
+**Léete el código de `services/` antes de empezar** y usa los nombres reales de las funciones. Y mira también en `s1/first_seminar.py` el ex3 del S1 ("chroma lie", los comandos de ffmpeg con `-pix_fmt yuv420p` etc.) y el comentario del ex8 sobre los bytes (pares RLE × 2 números).
+
+Lo que viene después (que **NO** tienes que hacer ahora, solo para que sepas hacia dónde vamos): en el **ex5 hacemos el docker-compose donde la API llama al contenedor de FFmpeg**; luego `/battle`, en el **ex7 los tests de los endpoints** (los genera la IA ahí), README con mermaid, y en el **ex10 lo de los ataques** a la API. Entonces lo que hagas ahora tiene que dejar eso fácil, pero sin adelantar trabajo.
+
+## 2. Enunciado del ejercicio 4
+
+> Four endpoints. POST /color/rgb-to-yuv → JSON in, JSON out. POST /image/resize → upload an image, get the resized image back. POST /image/chroma → upload an image, choose 4:4:4 / 4:2:2 / 4:2:0, get it back. POST /jpeg/encode → your mini-JPEG: returns the size and the PSNR. Deliver: screenshot of each endpoint working in /docs
+
+## 3. Qué quiero que hagas
+
+Lo que vamos a hacer es **solo la parte obligatoria**, ¿vale? Nada de bonus ni puntos extra, ni endpoints de más.
+
+### 3.1. Estructura
+
+```text
+app/
+  main.py          # crea la app, deja /health y hace include_router de los 3 routers
+  schemas.py       # modelos de Pydantic (entrada/salida JSON)
+  routers/
+    __init__.py
+    color.py       # POST /color/rgb-to-yuv
+    image.py       # POST /image/resize y POST /image/chroma
+    jpeg.py        # POST /jpeg/encode
+services/
+  chroma.py        # NUEVO: el submuestreo de croma con ffmpeg
+tests/
+  test_chroma.py   # NUEVO: tests solo del servicio nuevo
+```
+
+- Cada router con `APIRouter(prefix=..., tags=[...])` para que en `/docs` salgan agrupados, y `app/main.py` los incluye con `app.include_router(...)`.
+- **Los routers no tienen lógica de algoritmos**: reciben la petición, validan, llaman a `services/` y devuelven la respuesta. Nada de fórmulas ni comandos de ffmpeg dentro de `app/`.
+
+### 3.2. `POST /color/rgb-to-yuv`
+
+- Entrada JSON con un modelo `RGBIn` en `app/schemas.py`: `r`, `g`, `b` enteros validados con `Field(ge=0, le=255)` (y una descripción y un ejemplo para que `/docs` salga rellenado).
+- Salida con un modelo `YUVOut` (`y`, `u`, `v` en float) puesto como `response_model`.
+- Llama a `ColorTranslator.rgb_to_yuv`. **No redondees ni recortes** (mantenemos la decisión R5: que se vea el 255.5 del rojo).
+
+### 3.3. `POST /image/resize`
+
+- Subida de imagen con `UploadFile` + `factor` entero validado (por ejemplo 2..16; decide si va como `Query` o `Form` y explícame por qué).
+- Usa `services.resize.resize` (ffmpeg) y devuelve el **PNG** redimensionado (`Response` / `FileResponse` / `StreamingResponse` con `media_type="image/png"`: elige y justifícalo).
+- Archivos temporales con `tempfile.TemporaryDirectory()`: **nunca escribas dentro del repo** y que se borre todo al acabar (ojo con `FileResponse`, que lee el archivo después de que la función haya retornado: si lo usas, asegúrate de que el archivo sigue existiendo cuando se envía, o lee los bytes antes).
+
+### 3.4. `POST /image/chroma`
+
+- Nuevo **`services/chroma.py`** que haga la idea del ex3 del S1 con ffmpeg vía `subprocess`: convertir la imagen a `yuv444p` / `yuv422p` / `yuv420p` y **volver a un PNG que se pueda ver**, de forma que la imagen devuelta **haya pasado de verdad por ese submuestreo** (no que ffmpeg se lo salte negociando formatos). Explícame cómo lo garantizas.
+- Que reutilice `FFmpegError` de `services/resize.py` (o explícame si es mejor moverla a un sitio común, pero sin romper los imports ni los tests que ya hay).
+- Piensa qué pasa con anchos/altos impares en 4:2:2 y 4:2:0 y decide qué hacer.
+- En el endpoint, `mode` como **`Enum`** con los valores `"4:4:4"`, `"4:2:2"`, `"4:2:0"`, para que `/docs` enseñe un desplegable. Devuelve PNG.
+- **Tests en `tests/test_chroma.py` solo del servicio nuevo**, con el mismo estilo que `test_resize.py`: mockeando `subprocess.run` (comprobar el comando exacto para cada modo, el error si ffmpeg falla…) más un test real con ffmpeg que haga skip si no está instalado (`shutil.which`).
+
+### 3.5. `POST /jpeg/encode`
+
+- Subida de imagen + calidad `q` (1..100, por defecto 50).
+- Usa `services.mini_jpeg`. Hay que cargar la imagen en gris **desde los bytes subidos** (`BytesIO`), no desde una ruta. Si hace falta un helper nuevo, añádelo **sin cambiar el comportamiento de lo que ya existe** (y si `load_grayscale` ya funciona con un objeto tipo archivo porque `Image.open` lo acepta, dímelo y decide si basta con eso).
+- Devuelve JSON (con su modelo en `schemas.py`) con:
+  - `quality`
+  - `width`, `height` (después de recortar a múltiplo de 8)
+  - `rle_pairs`
+  - `estimated_size_bytes`: explícame muy claro cómo se estima (por ejemplo pares RLE × 2 bytes, como en el comentario del ex8 del S1) y que **no es un archivo JPEG real** (no hay Huffman, ni cabeceras, ni bytes reales). Que también salga en la descripción del campo en `/docs`.
+  - `psnr_db`: ojo, si la reconstrucción es perfecta `psnr` da `inf` y **JSON no puede codificar `inf`**. Decide si devuelves `null` o un número grande, y explícame por qué.
+
+### 3.6. Errores
+
+Básico, sin paranoias (los ataques son el ex10):
+
+- Imagen inválida o corrupta → **400** con un `detail` claro (para resize/chroma valida la imagen antes de llamar a ffmpeg, para que no salga un 500 por culpa del cliente).
+- ffmpeg falla (o no está instalado) → **500** con un `detail` claro.
+- Validación de parámetros → el **422** automático de FastAPI.
+
+### 3.7. Dependencias y dónde corre ffmpeg
+
+- Las subidas de archivos en FastAPI necesitan **`python-multipart`**: añádelo a `requirements.txt` con versión fijada (y comentado como el resto).
+- Ahora mismo los endpoints ejecutan ffmpeg con `subprocess` en la misma máquina que la API. Para las capturas de `/docs` **voy a correr la API en local en mi Mac** con uvicorn desde el venv (tengo Python 3.13 y ffmpeg instalado con brew).
+- **NO añadas ffmpeg al `Dockerfile` de la API ni hagas docker-compose**: en el ex5 la API llamará al contenedor de FFmpeg. Explícame este trade-off (o sea, que la imagen de la API ahora mismo arranca pero resize/chroma darían 500 dentro del contenedor, y por qué está bien así hasta el ex5).
+
+## 4. Cómo quiero el código
+
+- **Todo comentado** para que yo lo entienda. Tengo que entender cada línea porque el profe nos puede preguntar.
+- Sigue **PEP8** (suma puntos), type hints y docstrings en todo lo público.
+- Pon el **link de la fuente en un comentario** de lo que saques de internet, sobre todo docs de FastAPI: Request Files / `UploadFile`, Request Forms, Custom Response (`Response`, `FileResponse`, `StreamingResponse`), Enum en parámetros (Path/Query), Bigger Applications (`APIRouter`), Pydantic `Field`, y los formatos de píxel de ffmpeg.
+- Nada de bonus ni puntos extra.
+
+## 5. Verificación
+
+Aquí puedes probar casi todo (tienes Python y ffmpeg):
+
+- `python -m pytest -v`: los **166 tests de antes siguen pasando** + los nuevos de `test_chroma.py`. Enséñame el output.
+- `flake8 app services tests` sin errores.
+- **No escribas tests de los endpoints** (eso es el ex7), pero **sí quiero que pruebes cada endpoint a mano**: levanta la API con uvicorn y prueba con `curl` (o con `TestClient` en un script rápido que **no se commitea**). Enséñame los outputs de:
+  - `/color/rgb-to-yuv` con `r=255, g=0, b=0` y con un valor fuera de rango (422).
+  - `/image/resize` con `s1/foto.jpeg` y `factor=4` (y comprueba las dimensiones del PNG que vuelve).
+  - `/image/chroma` con los tres modos (y alguna comprobación de que 4:2:0 de verdad cambia algo respecto a 4:4:4).
+  - `/jpeg/encode` con `q=50` (los `rle_pairs` tienen que cuadrar con los del S1 para `foto.jpeg`: 76594, PSNR 46.83).
+  - Un archivo que no es una imagen (400).
+- Que `/docs` y `/openapi.json` salen bien (el desplegable del Enum, los botones de subir archivo).
+
+Luego dame los **comandos exactos para mi Mac**, paso a paso:
+
+1. Activar el venv: `source .venv/bin/activate`.
+2. `pip install -r requirements.txt -r requirements-dev.txt` (por la dependencia nueva).
+3. `uvicorn app.main:app --reload` y abrir `http://localhost:8000/docs`.
+4. Para cada endpoint: "Try it out", rellenar (`r=255, g=0, b=0`; subir `s1/foto.jpeg` con `factor=4`; chroma `4:2:0`; jpeg `q=50`), "Execute", y captura donde se vea la petición y la respuesta (en los de imagen Swagger enseña la preview):
+   - `screenshots/p1/ex4_color.png`
+   - `screenshots/p1/ex4_resize.png`
+   - `screenshots/p1/ex4_chroma.png`
+   - `screenshots/p1/ex4_jpeg.png`
+5. Los mismos ejemplos con `curl` (guardando las imágenes con `-o`).
+- Y los errores típicos (venv sin activar, ffmpeg no instalado → `brew install ffmpeg`, puerto 8000 ocupado, qué significa un 422…) y cómo solucionarlos.
+
+## 6. EXPLÍCAMELO TODO (esto es lo más importante)
+
+Cuando acabes, quiero una sección súper bien explicada, como si fueras mi profe, con:
+
+- **Cada archivo que has creado o cambiado**: para qué sirve y cómo encaja en el proyecto.
+- Y también:
+  - Qué son los **routers** (`APIRouter`, `prefix`, `tags`, `include_router`) y por qué **los routers no llevan lógica** (separación API / services).
+  - **Validación con Pydantic**: `BaseModel`, `Field(ge=, le=)`, `response_model`, y cómo sale el 422 solo.
+  - **`UploadFile` y multipart/form-data**: qué es, por qué un archivo no va en JSON, y por qué hace falta `python-multipart`.
+  - Los **tipos de respuesta** (`Response`, `FileResponse`, `StreamingResponse`, JSON) y cuál has usado en cada endpoint.
+  - **Enum → desplegable**: cómo hace `/docs` para sacar desplegables y botones de subir archivo (OpenAPI generado a partir de los type hints).
+  - Los **códigos de estado** 200 / 400 / 422 / 500 y cuándo sale cada uno.
+  - Por qué **`tempfile`** y no escribir en el repo.
+  - Cómo funciona el submuestreo 4:4:4 / 4:2:2 / 4:2:0 y cómo lo hace `services/chroma.py`.
+  - La estimación del tamaño en `/jpeg/encode` y lo del `inf` en JSON.
+  - El trade-off de ffmpeg en local vs dentro del contenedor (y cómo cambiará en el ex5).
+- **2-3 preguntas que me podría hacer el profe** sobre este ejercicio, con sus respuestas.
+
+Todo bien estructurado, con títulos, para que lo pueda repasar después.
+
+## 7. Git
+
+- Haz **commits pequeños y lógicos**, nunca uno gigante con todo. Mensajes en inglés, estilo conventional commits. Por ejemplo:
+  - `build: add python-multipart`
+  - `feat(api): add schemas for color endpoint`
+  - `feat(api): add POST /color/rgb-to-yuv`
+  - `feat(services): add chroma subsampling with ffmpeg`
+  - `test: add tests for services.chroma`
+  - `feat(api): add POST /image/resize and /image/chroma`
+  - `feat(api): add POST /jpeg/encode`
+  - `docs: add ex4 prompt to PROMPTS.md`
+- **No hagas push**, solo commits en local. El push lo hago yo.
+- No subas imágenes ni nada pesado (ni el script de prueba de los endpoints).
+
+## 8. PROMPTS.md
+
+Añade al final de `PROMPTS.md` una sección nueva con la misma estructura que las del ex1, ex2 y ex3:
+
+```markdown
+## Ejercicio 4 – Cuatro endpoints
+
+### Prompt
+(este prompt entero, tal cual, sin cambiar nada)
+
+### Qué hizo la IA
+(resumen corto: routers y schemas, services/chroma.py, decisiones de cada endpoint: Query/Form, tipo de respuesta, estimación del tamaño, qué se devuelve con PSNR infinito, python-multipart, y que ffmpeg sigue fuera del Dockerfile de la API hasta el ex5)
+
+### Qué tuve que arreglar a mano
+TODO (Julio): rellenar después de probarlo en mi Mac.
+
+### Cómo lo he verificado
+(output de pytest y flake8, los curl/TestClient de cada endpoint + "capturas de /docs en screenshots/p1/ex4_color.png, ex4_resize.png, ex4_chroma.png y ex4_jpeg.png")
+```
+
+- Pega **este prompt literal** en la parte de "Prompt" (igual que en los anteriores, dentro de un bloque `~~~~markdown`).
+
+## 9. Si algo no está claro
+
+Si hay algo ambiguo, toma tú una decisión razonable y explícame por qué la has tomado. Pero no te inventes requisitos que no están en el enunciado ni adelantes ejercicios siguientes (nada de compose, ni ffmpeg en la imagen de la API, ni tests de endpoints, ni protecciones del ex10).
+
+¡Gracias!
+~~~~
+
+### Qué hizo la IA
+
+- **Routers y schemas**: `app/main.py` solo crea la app, deja `GET /health`
+  y hace `include_router` de `app/routers/color.py` (`/color`),
+  `app/routers/image.py` (`/image`) y `app/routers/jpeg.py` (`/jpeg`), cada
+  uno con `APIRouter(prefix=..., tags=[...])`. `app/schemas.py` tiene
+  `RGBIn` (`r`, `g`, `b` con `Field(ge=0, le=255)`, descripción y ejemplo),
+  `YUVOut`, el `Enum` `ChromaMode` (`"4:4:4"`, `"4:2:2"`, `"4:2:0"`) y
+  `JpegEncodeOut`. Los routers no tienen fórmulas ni comandos de ffmpeg:
+  validan, llaman a `services/` y responden.
+- **`POST /color/rgb-to-yuv`**: JSON in/out con `response_model=YUVOut`,
+  llama a `ColorTranslator.rgb_to_yuv` sin redondear (rojo -> `v = 255.5`).
+- **`services/chroma.py`** (nuevo): `subsample_chroma(entrada, salida,
+  modo)` ejecuta `ffmpeg -y -i <in> -vf format=yuv4XXp,format=rgb24
+  <out.png>`. Los dos filtros `format` obligan a ffmpeg a insertar un
+  conversor a `yuv4XXp` y otro de vuelta a `rgb24`, así que la imagen pasa
+  de verdad por el submuestreo (con solo `-pix_fmt` y salida PNG, ffmpeg se
+  lo saltaría). Reutiliza `FFmpegError` de `services/resize.py` (no se
+  movió para no romper imports ni tests). Anchos/altos impares: ffmpeg los
+  acepta (plano de croma de `ceil(w/2)`), así que no se recorta ni rellena
+  y la imagen sale del mismo tamaño. `tests/test_chroma.py` (21 tests):
+  comando exacto por modo con `subprocess.run` mockeado, modo inválido,
+  fallo de ffmpeg, ffmpeg no instalado, y tests reales (skip sin ffmpeg)
+  con imágenes de rayas rojo/azul de 1 px que demuestran que 4:2:2 pierde
+  el detalle horizontal de color y 4:2:0 también el vertical.
+- **`POST /image/resize` y `POST /image/chroma`**: `UploadFile` + `factor`
+  (2..16) / `mode` (`Enum` -> desplegable) como **`Form`**, porque ya van en
+  el mismo cuerpo `multipart/form-data` que la imagen. Se valida la imagen
+  con Pillow (`Image.open` + `load()`) antes de ffmpeg (400 si no lo es, o
+  si es más pequeña que el factor). Se trabaja en un
+  `tempfile.TemporaryDirectory()` con nombres fijos y se devuelve
+  `Response(content=bytes, media_type="image/png")`: los bytes se leen
+  dentro del `with`, antes de que se borre la carpeta (con `FileResponse`
+  el archivo ya no existiría al enviarse).
+- **`POST /jpeg/encode`**: `UploadFile` + `q` (`Form`, 1..100, por defecto
+  50). `load_grayscale` ya aceptaba un `BytesIO` (porque `Image.open` lo
+  acepta), así que solo se amplió su type hint. Devuelve `quality`,
+  `width`/`height` (recortados a múltiplo de 8), `rle_pairs`,
+  `estimated_size_bytes` = pares RLE × 2 bytes (nuevo helper
+  `estimate_size_bytes` en `services/mini_jpeg.py`; NO es un JPEG real: sin
+  Huffman, cabeceras ni bytes) y `psnr_db`, que es **`null`** si el PSNR es
+  infinito (JSON no tiene `Infinity`, y un número grande sería mentira).
+- **Errores**: imagen inválida/corrupta -> 400; ffmpeg falla o no está
+  instalado -> 500; parámetros fuera de rango -> 422 automático.
+- **`python-multipart==0.0.34`** añadido a `requirements.txt` (lo necesita
+  FastAPI para `UploadFile`/`Form`).
+- **ffmpeg sigue fuera del `Dockerfile` de la API** hasta el ex5: la imagen
+  arranca, pero dentro del contenedor resize/chroma darían 500 ("ffmpeg no
+  está instalado"); en el ex5 la API llamará al contenedor de FFmpeg con
+  docker-compose.
+
+### Qué tuve que arreglar a mano
+
+TODO (Julio): rellenar después de probarlo en mi Mac.
+
+### Cómo lo he verificado
+
+Verificación en el entorno de la IA (Python 3.13, ffmpeg 6.1.1):
+
+```text
+$ python -m pytest -v
+...
+============================= 191 passed in 6.48s ==============================
+(166 de antes + 21 de test_chroma.py + 4 nuevos en test_mini_jpeg.py)
+
+# Sin ffmpeg en el PATH (simulado): los tests reales de chroma hacen skip
+$ python -m pytest -q -rs tests/test_chroma.py
+11 passed, 10 skipped
+
+$ flake8 app services tests
+(sin errores -> PEP8 OK)
+
+$ uvicorn app.main:app
+$ curl -X POST localhost:8000/color/rgb-to-yuv \
+    -H 'Content-Type: application/json' -d '{"r":255,"g":0,"b":0}'
+{"y":76.24499999999999,"u":84.97232,"v":255.5}
+$ curl ... -d '{"r":300,"g":0,"b":0}'
+{"detail":[{"type":"less_than_equal","loc":["body","r"],"msg":"Input should be less than or equal to 255",...}]}  [HTTP 422]
+
+$ curl -F file=@s1/foto.jpeg -F factor=4 localhost:8000/image/resize -o /tmp/r.png
+HTTP 200, content-type: image/png, 145838 bytes -> PNG 284x290 (foto.jpeg es 1138x1161)
+
+$ curl -F file=@s1/foto.jpeg -F mode=<modo> localhost:8000/image/chroma -o ...
+4:4:4 -> HTTP 200 image/png 1171698 bytes (1138x1161)
+4:2:2 -> HTTP 200 image/png 1074216 bytes (1138x1161)
+4:2:0 -> HTTP 200 image/png  976992 bytes (1138x1161)
+4:4:4 vs 4:2:0: 100% de los píxeles cambian, error medio 1.5 (máx. 16)
+(foto.jpeg ya viene en yuvj420p, por eso la diferencia es pequeña; con
+rayas rojo/azul de 1 px el error pasa de ~0.2 en 4:4:4 a ~88 en 4:2:0)
+
+$ curl -F file=@s1/foto.jpeg -F q=50 localhost:8000/jpeg/encode
+{"quality":50,"width":1136,"height":1160,"rle_pairs":76594,"estimated_size_bytes":153188,"psnr_db":46.83051857264217}
+(igual que el S1: 76594 pares, PSNR 46.83)
+
+$ curl -F file=@no_imagen.txt ...   (resize, chroma y encode)
+{"detail":"El archivo no es una imagen válida o está corrupto."}  [HTTP 400]
+$ curl ... -F mode=4:1:1 /image/chroma   -> 422 (enum)
+$ curl ... -F factor=1 /image/resize     -> 422 (ge=2)
+# API arrancada sin ffmpeg en el PATH:
+{"detail":"ffmpeg no está instalado en la máquina donde corre la API."}  [HTTP 500]
+```
+
+- `/openapi.json`: `mode` con `"enum": ["4:4:4", "4:2:2", "4:2:0"]`,
+  `file` como `string` `binary` en `multipart/form-data`, y respuesta 200
+  `image/png` en resize/chroma. En `/docs` (Swagger UI) se comprobó el
+  desplegable del modo, el botón de subir archivo y la preview del PNG.
+
+Capturas de /docs en `screenshots/p1/ex4_color.png`, `ex4_resize.png`,
+`ex4_chroma.png` y `ex4_jpeg.png`.
