@@ -81,3 +81,41 @@ class ChromaMode(str, Enum):
     S444 = "4:4:4"
     S422 = "4:2:2"
     S420 = "4:2:0"
+
+
+class JpegEncodeOut(BaseModel):
+    """Resultado de ``POST /jpeg/encode`` (mini-JPEG del ex8 del S1, en gris).
+
+    OJO: no se genera ningún archivo JPEG. El mini-JPEG solo hace
+    DCT -> cuantización -> zigzag -> RLE por bloques 8x8; no hay
+    codificación Huffman, ni cabeceras, ni bytes reales. El tamaño es una
+    estimación a partir del número de pares RLE.
+    """
+
+    quality: int = Field(description="Calidad q usada (1..100).",
+                         examples=[50])
+    width: int = Field(description="Ancho en píxeles DESPUÉS de recortar a "
+                                   "múltiplo de 8.", examples=[1136])
+    height: int = Field(description="Alto en píxeles DESPUÉS de recortar a "
+                                    "múltiplo de 8.", examples=[1160])
+    rle_pairs: int = Field(description="Número total de pares RLE "
+                                       "(valor, veces) de todos los bloques "
+                                       "8x8.", examples=[76594])
+    estimated_size_bytes: int = Field(
+        description=(
+            "Tamaño ESTIMADO = rle_pairs x 2 bytes (cada par son 2 números "
+            "y contamos 1 byte por número, como en el comentario del ex8 "
+            "del S1). NO es el tamaño de un archivo JPEG real: no hay "
+            "Huffman, ni cabeceras, ni bytes reales; es solo un orden de "
+            "magnitud para comparar calidades."
+        ),
+        examples=[153188],
+    )
+    psnr_db: float | None = Field(
+        description=(
+            "PSNR en dB entre la imagen en gris recortada y la "
+            "reconstrucción. null si la reconstrucción es perfecta "
+            "(MSE = 0 -> PSNR infinito, que JSON no puede representar)."
+        ),
+        examples=[46.83],
+    )
