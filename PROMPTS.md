@@ -948,7 +948,7 @@ Si hay algo ambiguo, toma tú una decisión razonable y explícame por qué la h
 
 ### Qué tuve que arreglar a mano
 
-TODO (Julio): rellenar después de probarlo en mi Mac.
+Nada en el código: los 4 endpoints funcionaron a la primera en local (uvicorn + ffmpeg de Homebrew) con los mismos números que el S1 (q=50 → 76594 pares RLE, PSNR 46.83 dB). Lo único fue que al abrir `/docs` solo salía `/health`: el contenedor `practice1` del ejercicio 1 seguía encendido ocupando el puerto 8000 con la imagen vieja. Lo paré con `docker rm -f practice1` y arranqué `uvicorn app.main:app --reload` desde el venv.
 
 ### Cómo lo he verificado
 
