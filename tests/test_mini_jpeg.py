@@ -12,7 +12,8 @@ import pytest
 
 from services.mini_jpeg import (MiniJpegResult, compress,
                                 crop_to_multiple_of_8, decode_block,
-                                encode_block, load_grayscale)
+                                encode_block, estimate_size_bytes,
+                                load_grayscale)
 
 
 @pytest.fixture
@@ -104,6 +105,27 @@ def test_load_grayscale(tmp_path):
     assert img.shape == (10, 12)
     assert img.dtype == float
     assert img[0, 0] == pytest.approx(200)
+
+
+def test_load_grayscale_desde_bytes():
+    """Ejercicio 4: load_grayscale también acepta un objeto tipo archivo
+    (BytesIO con los bytes de una subida) y da lo mismo que desde ruta."""
+    from io import BytesIO
+    from PIL import Image
+    buffer = BytesIO()
+    Image.fromarray(np.full((10, 12, 3), 200, dtype=np.uint8)).save(
+        buffer, format="PNG")
+    img = load_grayscale(BytesIO(buffer.getvalue()))
+    assert img.shape == (10, 12)
+    assert img[0, 0] == pytest.approx(200)
+
+
+@pytest.mark.parametrize("pares, esperado", [
+    (0, 0), (1, 2), (76594, 153188),    # 76594 = foto.jpeg con q = 50
+])
+def test_estimate_size_bytes(pares, esperado):
+    """Estimación del ex8 del S1: 2 bytes por par RLE."""
+    assert estimate_size_bytes(pares) == esperado
 
 
 # Números del ex8 que están en los comentarios de s1/first_seminar.py:

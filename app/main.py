@@ -1,7 +1,12 @@
 """Punto de entrada de la API de practice1 (JPEG as a Service).
 
-De momento (ejercicio 1) solo expone ``GET /health``. Los endpoints de
-procesado de imagen llegarán en ejercicios posteriores.
+Aquí solo se crea la app, se deja ``GET /health`` y se registran los
+routers (ejercicio 4). Cada router vive en ``app/routers/`` y agrupa sus
+endpoints:
+
+- ``/color/...`` -> ``app/routers/color.py``
+- ``/image/...`` -> ``app/routers/image.py``
+- ``/jpeg/...``  -> ``app/routers/jpeg.py``
 
 Para arrancarla en local (desde la raíz del repo)::
 
@@ -12,9 +17,13 @@ Fuentes:
       https://fastapi.tiangolo.com/tutorial/first-steps/
     - Metadatos de la app (title, version, description):
       https://fastapi.tiangolo.com/tutorial/metadata/
+    - Bigger Applications (``APIRouter`` e ``include_router``):
+      https://fastapi.tiangolo.com/tutorial/bigger-applications/
 """
 
 from fastapi import FastAPI
+
+from app.routers import color, image, jpeg
 
 # Instancia principal de la aplicación. uvicorn busca esta variable
 # cuando le decimos "app.main:app" (paquete app -> módulo main -> variable
@@ -46,3 +55,11 @@ def health() -> dict[str, str]:
         el diccionario a JSON automáticamente.
     """
     return {"status": "ok"}
+
+
+# Ejercicio 4: registramos los routers. include_router copia en la app
+# todas las rutas del router (con su prefix y sus tags), así que es como
+# si estuvieran definidas aquí, pero cada grupo vive en su propio archivo.
+app.include_router(color.router)
+app.include_router(image.router)
+app.include_router(jpeg.router)

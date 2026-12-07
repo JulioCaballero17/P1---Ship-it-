@@ -16,13 +16,15 @@ que escribe archivos y depende del encoder de ffmpeg instalado. Se queda en
 ``s1/first_seminar.py`` como referencia.
 
 Fuentes:
-    - Abrir y convertir a gris con Pillow (modo "L"):
-      https://pillow.readthedocs.io/en/stable/reference/Image.html
+    - Abrir y convertir a gris con Pillow (modo "L"); ``Image.open``
+      acepta una ruta o un objeto tipo archivo:
+      https://pillow.readthedocs.io/en/stable/reference/Image.html#PIL.Image.open
     - ``dataclasses``: https://docs.python.org/3/library/dataclasses.html
 """
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 from PIL import Image
@@ -31,6 +33,12 @@ from services.dct import DCT
 from services.metrics import psnr
 from services.rle import inverse_rle, rle
 from services.zigzag import inverse_zigzag, zigzag
+
+
+# Bytes que contamos por cada par RLE (valor, veces): 2 números y 1 byte
+# por número, como en el comentario del ex8 del S1 ("each pair is at least
+# 2 numbers"). Solo sirve para estimar un orden de magnitud.
+BYTES_POR_PAR_RLE = 2
 
 
 @dataclass(frozen=True)
@@ -50,11 +58,16 @@ class MiniJpegResult:
     psnr: float
 
 
-def load_grayscale(path: str | Path) -> np.ndarray:
+def load_grayscale(path: str | Path | BinaryIO) -> np.ndarray:
     """Abre una imagen, la pasa a escala de grises y la devuelve en float.
 
     Args:
-        path: Ruta de la imagen (cualquier formato que lea Pillow).
+        path: Ruta de la imagen (cualquier formato que lea Pillow) o un
+            objeto tipo archivo abierto en binario, por ejemplo
+            ``io.BytesIO(datos)`` con los bytes de una subida (ejercicio 4:
+            ``POST /jpeg/encode``). ``Image.open`` ya aceptaba las dos
+            cosas; solo se ha ampliado el type hint, el comportamiento es
+            el mismo.
 
     Returns:
         Array 2D de float con valores 0..255. Float porque con uint8 el
@@ -157,3 +170,22 @@ def compress(img: np.ndarray, q: float) -> MiniJpegResult:
     rec = np.clip(rec, 0, 255)
     return MiniJpegResult(reconstruction=rec, rle_pairs=simbolos,
                           psnr=psnr(img, rec))
+
+
+def estimate_size_bytes(rle_pairs: int) -> int:
+    """Estima el tamaño en bytes del mini-JPEG a partir de los pares RLE.
+
+    Es ``rle_pairs * BYTES_POR_PAR_RLE`` (2 bytes por par), la misma cuenta
+    que el comentario del ex8 del S1. NO es el tamaño de un archivo JPEG
+    real: el mini-JPEG no tiene codificación Huffman (que gastaría menos
+    bytes en los valores frecuentes), ni cabeceras, ni tablas, ni escribe
+    bytes; un valor grande tampoco cabría en 1 byte. Sirve para comparar
+    calidades entre sí, no con el tamaño de un ``.jpg``.
+
+    Args:
+        rle_pairs: Número total de pares RLE (``MiniJpegResult.rle_pairs``).
+
+    Returns:
+        El tamaño estimado en bytes.
+    """
+    return rle_pairs * BYTES_POR_PAR_RLE
