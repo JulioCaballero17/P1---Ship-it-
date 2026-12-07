@@ -28,15 +28,20 @@ from services.color import ColorTranslator
 from services.resize import FFmpegError, resize
 
 
+# Ex5: subprocess.run ya no se llama desde este servicio, sino desde
+# services/ffmpeg_runner.py (run_ffmpeg, modo "local"). Parcheamos el nombre
+# tal y como lo ve el módulo que lo usa ("where to patch" en la doc de
+# unittest.mock). El comando que se comprueba es el mismo que en el ex4.
+SUBPROCESS_RUN = "services.ffmpeg_runner.subprocess.run"
+
+
 def _proceso(returncode: int, stderr: str = "") -> subprocess.CompletedProcess:
     """Crea un resultado falso de subprocess.run con el código indicado."""
     return subprocess.CompletedProcess(args=[], returncode=returncode,
                                        stdout="", stderr=stderr)
 
 
-# Parcheamos "services.resize.subprocess.run": el nombre tal y como lo ve
-# el módulo que lo usa (ver "where to patch" en la doc de unittest.mock).
-@mock.patch("services.resize.subprocess.run", return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
 @pytest.mark.parametrize("factor", [2, 4, 8])
 def test_construye_el_comando_ffmpeg(mock_run, factor, tmp_path):
     """El comando es el mismo que en el S1 (filtro scale=iw/N:ih/N), pero
@@ -52,14 +57,14 @@ def test_construye_el_comando_ffmpeg(mock_run, factor, tmp_path):
                    f"scale=iw/{factor}:ih/{factor}", str(salida)]
 
 
-@mock.patch("services.resize.subprocess.run", return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
 def test_devuelve_la_ruta_de_salida(mock_run, tmp_path):
     """Devuelve la ruta de salida como Path (aunque se pase como str)."""
     salida = str(tmp_path / "salida.png")
     assert resize("entrada.jpeg", salida, 2) == Path(salida)
 
 
-@mock.patch("services.resize.subprocess.run",
+@mock.patch(SUBPROCESS_RUN,
             return_value=_proceso(1, "entrada.jpeg: No such file or "
                                      "directory"))
 def test_lanza_error_si_ffmpeg_falla(mock_run, tmp_path):

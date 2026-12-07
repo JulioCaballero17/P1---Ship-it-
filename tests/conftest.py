@@ -42,3 +42,20 @@ def foto_s1() -> Path:
     if not ruta.exists():
         pytest.skip("no está s1/foto.jpeg")
     return ruta
+
+
+@pytest.fixture(autouse=True)
+def ffmpeg_en_modo_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ex5: todos los tests empiezan con ffmpeg en modo ``local``.
+
+    ``autouse=True`` hace que se aplique a TODOS los tests sin pedirla.
+    Borra las variables ``FFMPEG_*`` por si están puestas en la terminal
+    (por ejemplo, si se copió la configuración del docker-compose): así
+    los tests de resize/chroma siempre parchean ``subprocess.run`` y no
+    se quedan esperando a un worker que no existe. Los tests del modo
+    ``volume`` las ponen con ``monkeypatch.setenv``, y ``monkeypatch``
+    lo deshace todo al acabar cada test.
+    Fuente: https://docs.pytest.org/en/stable/how-to/monkeypatch.html
+    """
+    for nombre in ("FFMPEG_MODE", "FFMPEG_SHARED_DIR", "FFMPEG_TIMEOUT"):
+        monkeypatch.delenv(nombre, raising=False)
