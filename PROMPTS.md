@@ -1601,3 +1601,192 @@ Lectura de los resultados:
 Capturas en `screenshots/p1/ex6_battle.png` (`/battle` en `/docs`, 200 y
 JSON) y `ex6_battle_curl.png` (`docker compose ps`, `jpg_2000` → `True`
 y `curl.exe` a `/battle` desde Windows).
+
+## Ejercicio 7 – Tests
+
+Herramienta: Claude (Opus 5.5) en la app de Claude, con acceso a la carpeta
+del repo, en mi rama `Carrascal`. Igual que en el ex6: la IA escribe y
+prueba, yo reviso y lo pruebo en Docker en mi PC.
+
+### Prompt
+
+Mi mensaje fue *"seguimos con el 7, ves haciendo"*. Como en el ex6 ya
+habíamos fijado la forma de trabajar (contexto, enunciado, decisiones,
+tests, verificación, git, PROMPTS.md), la IA dejó por escrito el encargo
+que iba a seguir, con la misma estructura. No es un mensaje mío, pero es
+lo que guió el ejercicio:
+
+~~~~markdown
+# P1 "Ship it! JPEG as a Service" – Ejercicio 7: Tests
+
+## 1. Contexto
+
+El ex6 (POST /battle) ya está mergeado en `main` (PR #7). La API tiene 6
+endpoints: `GET /health`, `POST /color/rgb-to-yuv`, `POST /image/resize`,
+`POST /image/chroma`, `POST /jpeg/encode` y `POST /battle`. Hay 252 tests,
+pero todos son de `services/`: ningún endpoint está probado.
+
+Ojo con tres cosas del repo:
+- `tests/conftest.py` tiene una fixture `autouse` que borra las variables
+  `FFMPEG_*` en cada test (todos los tests empiezan en modo `local`).
+- La imagen de la API NO tiene ffmpeg ni los tests, ni pytest; corre como
+  UID 1000 y `/code` es de root.
+- En el compose, la API tiene `FFMPEG_MODE=volume` y habla con el
+  contenedor de FFmpeg por el volumen `/data` (ex5).
+
+## 2. Enunciado del ejercicio 7
+
+> Tests. Let the AI generate tests for every endpoint (FastAPI TestClient). Make them run inside Docker: docker compose run api pytest. Coverage ≥ 70% with pytest-cov. Deliver: coverage screenshot + one AI test that was wrong and how you fixed it
+
+## 3. Qué quiero que hagas
+
+- Tests de los 6 endpoints con `TestClient`: casos buenos, 422 de
+  validación, 400 de archivos que no son imagen y 500 cuando ffmpeg falla,
+  no responde o no está.
+- Los de resize y chroma, con ffmpeg de verdad cuando se pueda: en local
+  con el ffmpeg instalado y dentro de `docker compose run` a través del
+  worker de FFmpeg (sin romper la fixture autouse); si no hay ninguno,
+  skip.
+- Cobertura con pytest-cov, mínimo 70 %, y que salga sola al hacer
+  `pytest`.
+- Que `docker compose run api pytest` funcione: tests y dependencias de
+  test en la imagen, sin que pytest/coverage intenten escribir en `/code`.
+- El linter no va en la imagen.
+- **Ejecuta los tests tal como salgan, sin retocarlos antes**: si alguno
+  está mal, lo arreglamos en un commit aparte para poder enlazarlo (es el
+  entregable).
+- PEP8, todo comentado y con la fuente de lo que saques de internet.
+
+## 4. Verificación
+
+pytest + flake8, simular la imagen (usuario sin privilegios, código en
+solo lectura, worker real con FFMPEG_MODE=volume) y comandos para que yo
+lo pruebe con Docker en Windows.
+
+## 5. Git
+
+Commits pequeños en inglés (conventional commits), sin push.
+~~~~
+
+### Prompts de seguimiento
+
+1. Le pasé las capturas de `docker compose run --rm api pytest` y le pedí
+   que siguiera.
+
+### Qué hizo la IA
+
+- **Dependencias**: nuevo `requirements-test.txt` (requirements.txt +
+  pytest, pytest-cov y httpx2). `requirements-dev.txt` ahora incluye ese
+  archivo + flake8. httpx2 y no httpx porque Starlette avisa de que usar
+  httpx con su TestClient está obsoleto.
+- **Fixtures** (`tests/conftest.py`): `client` (TestClient), imágenes de
+  prueba y `ffmpeg_de_verdad`, que guarda las variables `FFMPEG_*` del
+  arranque ANTES de que la fixture autouse las borre: dentro del compose
+  las vuelve a poner y el trabajo va al contenedor de FFmpeg; fuera, usa
+  el ffmpeg local o hace skip. `tests/helpers.py` con `imagen_a_bytes`.
+- **51 tests nuevos** en `tests/test_api_health_color.py`,
+  `tests/test_api_image.py` y `tests/test_api_jpeg_battle.py`.
+- **pytest.ini**: `--cov=app --cov=services --cov-report=term-missing
+  --cov-fail-under=70` siempre activado.
+- **Dockerfile**: instala `requirements-test.txt`, copia `tests/` y
+  `pytest.ini`, y pone `COVERAGE_FILE=/tmp/.coverage` y
+  `PYTEST_ADDOPTS="-p no:cacheprovider"` porque `/code` es de root y la
+  API corre como 1000. La imagen pesa unos MB más (lo miramos en el ex9).
+
+### El test que la IA hizo mal (entregable)
+
+En la primera versión
+([commit 790a33c](https://github.com/JulioCaballero17/P1---Ship-it-/commit/790a33cfe888f389b706fdf7d8f42646a5c55356))
+la IA escribió este test:
+
+```python
+def test_chroma_444_no_pierde_color(client, png_color, ffmpeg_de_verdad):
+    """Con 4:4:4 no se submuestrea nada: la imagen sale igual que entra."""
+    ...
+    assert list(_abrir_png(r.content).getdata()) == list(original.getdata())
+```
+
+Falló:
+
+```text
+FAILED tests/test_api_image.py::test_chroma_444_no_pierde_color
+At index 1 diff: (5, 250, 129) != (4, 250, 128)
+```
+
+**Por qué estaba mal**: es verdad que con 4:4:4 no se submuestrea, pero
+el endpoint pasa la imagen por YUV y vuelve a RGB, en 8 bits, y eso
+redondea. Además ffmpeg usa el rango limitado de BT.601 (Y entre 16 y
+235). Es lo mismo que vimos en el ex2 del S1 con el rojo puro (V = 255.5,
+que no cabe en un byte). Lo medimos: con 4:4:4 el error máximo es 2 por
+canal; con ruido y 4:2:2 o 4:2:0, más de 150.
+
+**Cómo lo arreglé**
+([commit 121f88b](https://github.com/JulioCaballero17/P1---Ship-it-/commit/121f88b383b3ce6f56d663779f2db087291814ae)):
+
+- `test_chroma_444_solo_cambia_por_redondeo`: con una imagen de ruido,
+  4:4:4 cambia como mucho 2 niveles por canal.
+- `test_chroma_420_pierde_color_de_verdad`: con la misma imagen, el error
+  medio de 4:2:0 es más de 10 veces el de 4:4:4. Así el test sigue
+  demostrando que el submuestreo ocurre, que es lo que de verdad quería
+  comprobar el original.
+
+### Qué tuve que arreglar a mano
+
+Nada en el código. Construí la imagen nueva y lancé los tests dentro de
+Docker en mi PC con Windows y salió todo a la primera: 284 tests pasan, 19
+se saltan y la cobertura es del 99,66 %. A la IA le salía un test saltado
+menos porque en su ordenador tiene scikit-image instalado, y en la imagen
+no está, así que ese test (el que compara nuestro SSIM con el suyo) se
+salta solo, como tiene que ser. Los otros 18 son los tests unitarios de
+resize y chroma que necesitan ffmpeg dentro del contenedor de la API, que
+no lo tiene; los endpoints sí se prueban con ffmpeg de verdad, pasando por
+el contenedor de FFmpeg.
+
+### Cómo lo he verificado
+
+En el entorno de la IA (Python 3.13):
+
+```text
+$ python -m pytest -q
+TOTAL                         581      2    99%
+Required test coverage of 70% reached. Total coverage: 99.66%
+303 passed
+(252 de antes + 51 de los endpoints)
+
+$ flake8 app services tests
+(sin errores)
+
+# Sin ffmpeg en el PATH (peor caso):
+282 passed, 21 skipped, cobertura 99 %
+
+# Simulando la imagen: usuario sin privilegios, código en solo lectura,
+# worker.sh real y FFMPEG_MODE=volume
+285 passed, 18 skipped, cobertura 99.66 %
+worker: 8 trabajos "termina código=0" (los de los tests de resize/chroma)
+carpeta del volumen vacía al acabar, nada escrito en el código
+```
+
+En mi PC con Windows:
+
+```text
+> docker compose build
+> docker compose run --rm api pytest -q
+services/ffmpeg_runner.py     111      2    98%   329-331
+TOTAL                         581      2    99%
+Required test coverage of 70% reached. Total coverage: 99.66%
+284 passed, 19 skipped in 8.42s
+
+> docker compose logs ffmpeg
+[worker] arrancado, vigilando /data/jobs
+[worker] 9888790eaae046fd94c92f8965a78952 empieza (6 argumentos)
+[worker] 9888790eaae046fd94c92f8965a78952 termina código=0
+...
+16 trabajos con "termina código=0": 8 por cada vez que lancé pytest
+(2 de resize + 3 de chroma + 1 de 4:4:4 + 2 de 4:2:0 vs 4:4:4), o sea,
+los tests de los endpoints de imagen pasan de verdad por el contenedor
+de FFmpeg a través del volumen.
+```
+
+Capturas en `screenshots/p1/ex7_coverage.png` (la tabla de cobertura
+dentro de Docker) y `ex7_ffmpeg_logs.png` (los trabajos de los tests en
+los logs del contenedor de FFmpeg).
