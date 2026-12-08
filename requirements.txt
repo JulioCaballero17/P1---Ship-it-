@@ -20,9 +20,10 @@ uvicorn==0.55.0
 # https://numpy.org/doc/stable/
 numpy==2.5.5
 
-# DCT/IDCT 2D (scipy.fft.dctn / idctn) en services/dct.py.
-# https://docs.scipy.org/doc/scipy/reference/fft.html
-scipy==1.18.1
+# (Ejercicio 9: aquí estaba scipy==1.18.1, para la DCT y el filtro
+# gaussiano del SSIM. Se ha quitado: ahora son unas líneas de numpy en
+# services/dct.py y services/metrics.py, y la imagen pesa ~113 MB menos.
+# Ver AI_REVIEW.md, sección P1, R3.)
 
 # Leer/guardar imágenes (Pillow = PIL) en mini_jpeg.py y dwt.py.
 # https://pillow.readthedocs.io/
