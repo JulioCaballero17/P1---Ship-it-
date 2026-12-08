@@ -40,3 +40,7 @@ screenshots/
 Dockerfile
 .dockerignore
 *.md
+
+# Ejercicio 10: los scripts de los ataques (ataques/ataques.py) no hacen
+# falta dentro de la imagen de la API: se lanzan DESDE FUERA contra ella.
+ataques/
