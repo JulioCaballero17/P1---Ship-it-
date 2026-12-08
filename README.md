@@ -230,8 +230,12 @@ Para cada codec busca la mejor calidad que cabe en `target_bytes` (archivos de v
 | Código | Cuándo |
 |---|---|
 | 400 | El archivo no es una imagen, está vacío o es demasiado pequeño |
+| 413 | El archivo pesa más de 20 MB o la imagen tiene más de 4 megapíxeles (2048x2048) |
 | 422 | Falta un campo o un valor está fuera de rango (por ejemplo `factor=1` o `r=300`) |
 | 500 | ffmpeg ha fallado o el contenedor de FFmpeg no responde |
+| 503 | La API ya está procesando 4 imágenes a la vez: vuelve a intentarlo en unos segundos (cabecera `Retry-After`) |
+
+Los límites (413 y 503) están para que nadie pueda tumbar la API con archivos enormes, "bombas" de imágenes o muchas peticiones a la vez. Los ataques que probamos y cómo los arreglamos están en [AI_ATTACKS.md](AI_ATTACKS.md).
 
 ## Tests
 
@@ -242,6 +246,16 @@ docker compose run --rm api pytest
 ```
 
 Sale el resultado de los tests y una tabla de cobertura; falla si la cobertura baja del 70 %. Ahora mismo está en el 99 %. Los tests de `/image/resize` y `/image/chroma` mandan el trabajo de verdad al contenedor de FFmpeg (se ve en `docker compose logs ffmpeg`).
+
+## Ataques (ejercicio 10)
+
+`ataques/ataques.py` lanza contra la API todos los ataques que probamos (archivos enormes, bombas de descompresión, nombres con `../`, inyección en los campos, 300 peticiones a la vez…) y dice cuáles funcionan. Solo usa la biblioteca estándar de Python, así que se puede lanzar en un contenedor desechable, en la misma red que la API (con los contenedores levantados):
+
+```bash
+docker run --rm --network practice1_default -v "${PWD}:/repo" python:3.13-slim-trixie python /repo/ataques/ataques.py --url http://api:8000
+```
+
+(Ese mismo comando funciona en PowerShell.) Tiene que terminar con `0 ataques que funcionan`. Los resultados y los arreglos están en [AI_ATTACKS.md](AI_ATTACKS.md).
 
 ## Sin Docker (para programar)
 
@@ -267,6 +281,9 @@ Variables de entorno que lee la API (en `docker-compose.yml` ya están puestas):
 | `FFMPEG_MODE` | `local` | `local`: ffmpeg en la misma máquina. `volume`: lo hace el contenedor de FFmpeg |
 | `FFMPEG_SHARED_DIR` | `/data` | Dónde está montado el volumen compartido |
 | `FFMPEG_TIMEOUT` | `30` | Segundos que la API espera al worker antes de dar un 500 |
+| `MAX_UPLOAD_BYTES` | `20971520` (20 MB) | Tamaño máximo de una petición (si no, 413) |
+| `MAX_IMAGE_PIXELS` | `4194304` (2048x2048) | Píxeles máximos de una imagen (si no, 413) |
+| `MAX_HEAVY_REQUESTS` | `4` | Imágenes que se procesan a la vez (si no, 503) |
 
 El worker lee `FFMPEG_JOBS_DIR` (por defecto `/data/jobs`).
 
@@ -275,6 +292,7 @@ El worker lee `FFMPEG_JOBS_DIR` (por defecto `/data/jobs`).
 ```text
 app/                  la API
   main.py             crea la app, GET /health y registra los routers
+  limites.py          límites contra abusos: tamaño, píxeles, peticiones a la vez
   schemas.py          modelos de entrada y salida (Pydantic)
   routers/            un archivo por grupo de endpoints
 services/             la lógica del S1, sin nada de HTTP
@@ -287,6 +305,7 @@ services/             la lógica del S1, sin nada de HTTP
   battle.py           JPEG vs JPEG 2000
   dwt.py              DWT del S1 (no la usa ningún endpoint)
 tests/                tests de pytest (servicios y endpoints)
+ataques/              script que lanza los ataques del ejercicio 10 contra la API
 ffmpeg/               Dockerfile y worker.sh del contenedor de FFmpeg
 s1/                   el código y los resultados originales del S1
 screenshots/p1/       capturas de cada ejercicio
@@ -294,7 +313,8 @@ Dockerfile            imagen de la API
 docker-compose.yml    los dos contenedores y el volumen
 PROMPTS.md            los prompts que usamos con IA en cada ejercicio
 EX5_JUSTIFICATION.md  por qué el volumen compartido (ejercicio 5)
-AI_REVIEW.md          revisión del código con IA (S1)
+AI_REVIEW.md          revisiones con IA: del código (S1) y de la infraestructura (P1)
+AI_ATTACKS.md         los ataques a la API, si funcionaron y cómo se arreglaron
 ```
 
 ## Problemas típicos
