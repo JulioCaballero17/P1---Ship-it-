@@ -1,0 +1,24 @@
+# Finales de línea (ejercicio 8).
+#
+# El git de Windows, por defecto (core.autocrlf=true), convierte los saltos
+# de línea a CRLF (\r\n) al clonar. A los .py, Dockerfiles y YAML les da
+# igual, pero un script de shell con CRLF se rompe en Linux: la primera
+# línea pasa a ser "#!/bin/sh\r" y el sistema busca un intérprete que se
+# llama "/bin/sh\r", que no existe. El worker de FFmpeg no arrancaba y
+# /image/resize y /image/chroma daban 500 a los 30 s. Lo descubrimos
+# siguiendo el README desde cero en Windows.
+#
+# Fuente: https://git-scm.com/docs/gitattributes#_end_of_line_conversion
+#         https://docs.github.com/en/get-started/getting-started-with-git/configuring-git-to-handle-line-endings
+
+# Por defecto, git decide si es texto y lo guarda en el repo con LF.
+* text=auto
+
+# Los scripts de shell SIEMPRE con LF, también al clonar en Windows.
+*.sh text eol=lf
+
+# Binarios: que git no toque nunca su contenido.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.yuv binary
