@@ -1330,3 +1330,274 @@ docker compose down -> 0.73 s
 
 Capturas en `screenshots/p1/ex5_compose_up.png`, `ex5_docs_resize.png` y
 `ex5_ffmpeg_logs.png`.
+
+## Ejercicio 6 – POST /battle
+
+Herramienta: Claude (Opus 5.5) en la app de Claude, con acceso a la carpeta
+del repo. Trabajo en mi rama `Carrascal` (sale de `main` con el ex1–ex5 de
+Julio). Esta vez fuimos **paso a paso**: antes de tocar nada la IA me dijo
+qué iba a cambiar, yo confirmaba, y cada paso acababa en un commit que
+revisaba e hice yo en VS Code.
+
+### Prompt
+
+~~~~markdown
+# P1 "Ship it! JPEG as a Service" – Ejercicio 6: POST /battle
+
+Hola! Te pongo en contexto y luego te explico qué quiero, ¿vale?
+
+## 1. Contexto del proyecto
+
+Estoy haciendo la práctica P1 de la asignatura de codificación de vídeo de la UPF ("Ship it! JPEG as a Service"): convertir el seminario S1 ("Build your own JPEG") en una API con FastAPI y Docker. La hago en pareja; mi compañero ha hecho los ejercicios 1–5 y yo sigo desde el 6 en mi rama `Carrascal` (sale de `main`).
+
+Lo que hay ahora en el repo:
+
+- `app/`: `main.py` (app, `GET /health`, `include_router`), `schemas.py` (modelos Pydantic, p. ej. `JpegEncodeOut`) y `routers/` (`color.py`, `image.py`, `jpeg.py`). Mira sobre todo **`app/routers/jpeg.py`**: lee la subida, valida con `load_grayscale(BytesIO(datos))`, devuelve 400 si no es imagen o mide menos de 8x8, y convierte el PSNR infinito a `null` (JSON no tiene Infinity).
+- `services/`: el S1 migrado. Para este ejercicio importan `metrics.py` (`psnr`, `mse`), `mini_jpeg.py` (`load_grayscale`, `compress`, `estimate_size_bytes`) y `dwt.py` (clase `DWT`, ex9 del S1).
+- `services/ffmpeg_runner.py` + `docker-compose.yml` (ex5): la API habla con el contenedor de FFmpeg por un volumen compartido y una cola de archivos (`/data/jobs`).
+- `tests/` con pytest, `requirements.txt` (fastapi, uvicorn, numpy, scipy, pillow, PyWavelets, python-multipart), `requirements-dev.txt`, `Dockerfile` (API, UID 1000) y `ffmpeg/Dockerfile`.
+- `PROMPTS.md` con las secciones del ex1–ex5 (**míralas**: la del ex6 sigue la misma estructura) y `AI_REVIEW.md` (revisión con IA del S1).
+
+**Léete antes de empezar** `app/routers/jpeg.py`, `app/schemas.py`, `services/metrics.py`, `services/mini_jpeg.py`, `services/dwt.py` y el ex9 de `s1/first_seminar.py`, y usa los nombres reales.
+
+Lo que viene después (que **NO** tienes que hacer ahora): en el **ex7 los tests de los endpoints** con TestClient y coverage ≥ 70 %, en el ex8 el README con Mermaid, en el ex9 la revisión de la infraestructura y en el ex10 los ataques a la API. Lo que hagas tiene que dejar eso fácil, sin adelantar trabajo.
+
+## 2. Enunciado del ejercicio 6
+
+> POST /battle. Your JPEG vs JPEG2000 battle from S1 (exercise 9), now as a service. Input: an image + a target file size. Output: JSON with PSNR and SSIM of each codec. You can use AI. Save every prompt in PROMPTS.md, plus what you had to fix by hand. Deliver: endpoint working + PROMPTS.md
+
+## 3. Qué quiero que hagas
+
+Solo la parte obligatoria, nada de bonus.
+
+### 3.1. Decisiones que ya he tomado (si ves algo claramente mal, dímelo antes de cambiarlo)
+
+- **Los dos contendientes son codecs reales con Pillow**, dentro de la API: **JPEG** (baseline) y **JPEG 2000** (OpenJPEG, que viene en las wheels de Pillow). Comprueba con `PIL.features.check("jpg_2000")` que está disponible.
+- **El mini-JPEG del S1 NO entra en la batalla**: su tamaño es una estimación (pares RLE × 2 bytes), no un archivo de verdad, y comparar un tamaño inventado con uno real haría trampa. Explícamelo en el EXPLÍCAMELO TODO.
+- **No usamos el contenedor de FFmpeg**: buscar el tamaño objetivo exige comprimir varias veces y cada viaje por la cola del volumen cuesta ~0.5 s. Pillow ya está en la API. Explícamelo también.
+- **Se trabaja en escala de grises** (como el S1), con `load_grayscale`, y PSNR/SSIM se calculan sobre la imagen en gris original contra la decodificada.
+- **Nada de dependencias nuevas** (ni scikit-image ni OpenCV): engordan la imagen y en el ex9 medimos su tamaño.
+
+### 3.2. Servicio: `services/battle.py` (nuevo)
+
+- Una función principal tipo `battle(img: np.ndarray, target_bytes: int) -> BattleResult` (dataclass, como `MiniJpegResult`) que, para cada codec, encuentre la compresión que **más se acerca al objetivo sin pasarse** y devuelva por codec: el parámetro usado, el tamaño real en bytes, si cumple el objetivo, PSNR y SSIM.
+- **JPEG**: búsqueda binaria de `quality` (1..95, explícame por qué no 100) buscando la **mayor calidad cuyo archivo quepa** en `target_bytes`. Si ni con `quality=1` cabe, devuelve `quality=1` y `within_target=False`.
+- **JPEG 2000**: `quality_mode="rates"` con `quality_layers=[ratio]`, donde `ratio = bytes en crudo / target_bytes`. Como el resultado se pasa un poco, ajusta (por ejemplo subiendo el ratio en pocas iteraciones) hasta que quepa. Si el objetivo es mayor que la imagen en crudo, decide qué hacer (p. ej. compresión sin pérdidas) y explícamelo.
+- Codificar y decodificar **en memoria** (`BytesIO`), nada de archivos temporales.
+- Dime quién gana en cada métrica (`winner_psnr`, `winner_ssim`) y qué hacer si empatan.
+
+### 3.3. SSIM: en `services/metrics.py`
+
+- Añade `ssim(a, b) -> float` siguiendo el paper original (Wang et al. 2004): ventana gaussiana 11x11 con σ=1.5, K1=0.01, K2=0.03, L=255, media del mapa SSIM. Hazlo con numpy + `scipy.ndimage` (scipy ya está en requirements). Pon el link al paper.
+- Que no rompa `psnr`/`mse` ni sus tests.
+
+### 3.4. Endpoint: `app/routers/battle.py` (nuevo)
+
+- `POST /battle`, `multipart/form-data`: `file` (la imagen) y `target_bytes` (`Form`, entero, con `ge`/`le` razonables que tú decidas y me expliques). Fuera de rango → 422.
+- Respuesta con `response_model` (nuevo modelo en `app/schemas.py`, con `description` en cada campo para que salga bien en `/docs`). PSNR infinito → `null`, como en `/jpeg/encode`.
+- Validación igual que en `jpeg.py`: vacío, no es imagen o corrupta → 400. Si te parece que hace falta un tamaño mínimo de imagen, decide y explícamelo.
+- Registra el router en `app/main.py` con su tag. El router no lleva lógica de codecs: todo en `services/`.
+- Básico, sin paranoias (los límites de tamaño y los ataques son el ex10).
+
+### 3.5. Tests (solo de servicios)
+
+- `tests/test_metrics.py`: SSIM de una imagen consigo misma = 1; simétrico; baja al meter ruido; valor en [-1, 1]; y, si tienes scikit-image en tu entorno, compáralo con `skimage.metrics.structural_similarity(..., gaussian_weights=True, sigma=1.5, use_sample_covariance=False, data_range=255)` en un test con `pytest.importorskip` (sin añadirlo a requirements).
+- `tests/test_battle.py`: los tamaños reales nunca superan el objetivo cuando `within_target=True`; con un objetivo mayor la calidad no baja; el caso imposible (objetivo diminuto) → `within_target=False`; el formato del resultado.
+- Todos los tests de antes tienen que seguir pasando.
+- **No escribas tests de los endpoints** (eso es el ex7).
+
+## 4. Cómo quiero el código
+
+- **Todo comentado** en español para que lo entienda: el profe puede preguntar cualquier línea.
+- **PEP8**, type hints y docstrings en todo lo público.
+- **Link a la fuente** en un comentario de lo que saques de internet: Pillow (formatos JPEG y JPEG 2000, `quality_mode`, `quality_layers`), el paper de SSIM, `scipy.ndimage.gaussian_filter` y la doc de FastAPI que uses.
+
+## 5. Verificación
+
+- `python -m pytest -v`: los de antes + los nuevos. Enséñame el output.
+- `flake8 app services tests` sin errores.
+- Levanta la API con uvicorn y haz `curl` a `/battle` con `s1/foto.jpeg` y tres objetivos (por ejemplo 10000, 30000 y 100000 bytes) y con uno imposible. Enséñame los JSON y comenta los resultados: ¿quién gana y por qué?, ¿cuadra con lo que se espera de DCT por bloques frente a wavelets a bajo bitrate?
+- Prueba también el 400 (un `.txt`) y el 422 (`target_bytes` fuera de rango).
+- Luego dame los **comandos exactos para mi PC con Windows** (PowerShell, Docker Desktop) para:
+  1. `docker compose up --build`.
+  2. Probar `/battle` con curl (`curl.exe`, ojo con el alias de PowerShell).
+  3. Abrir `http://localhost:8000/docs`, probar `/battle` y hacer la captura → `screenshots/p1/ex6_battle.png`.
+  4. Parar todo (`docker compose down`).
+
+## 6. EXPLÍCAMELO TODO (esto es lo más importante)
+
+Una sección muy bien explicada, como si fueras mi profe:
+
+- **Cada archivo creado o cambiado**: para qué sirve y cómo encaja.
+- **Cada decisión no obvia**: la búsqueda binaria, qué significa el `ratio` de JPEG 2000, por qué el resultado no clava el objetivo, por qué gris, por qué el mini-JPEG y FFmpeg no entran.
+- **Qué mide SSIM y en qué se diferencia del PSNR**, con la intuición antes que la fórmula.
+- **Por qué JPEG 2000 suele ganar a bitrate bajo** (bloques 8x8 y artefactos de bloque frente a wavelet sobre la imagen entera) y si nuestros números lo confirman.
+- **2-3 preguntas que me podría hacer el profe**, con sus respuestas.
+
+## 7. Git
+
+- Trabaja en la rama **`Carrascal`** (créala desde `main` si no existe).
+- **Commits pequeños y lógicos**, en inglés, conventional commits. Por ejemplo:
+  - `feat(services): add SSIM to metrics`
+  - `test: add tests for SSIM`
+  - `feat(services): add JPEG vs JPEG2000 battle`
+  - `test: add tests for services.battle`
+  - `feat(api): add POST /battle`
+  - `docs: add ex6 prompt to PROMPTS.md`
+- **No hagas push**. No subas imágenes grandes.
+
+## 8. PROMPTS.md
+
+Añade al final la sección del ex6 con la misma estructura que las otras:
+
+```markdown
+## Ejercicio 6 – POST /battle
+
+### Prompt
+(este prompt entero, tal cual)
+
+### Qué hizo la IA
+(resumen corto)
+
+### Qué tuve que arreglar a mano
+TODO (Carrascal): rellenar después de probarlo con Docker.
+
+### Cómo lo he verificado
+(comandos y outputs + "captura de /battle en /docs en screenshots/p1/ex6_battle.png")
+```
+
+## 9. Si algo no está claro
+
+Toma una decisión razonable y explícame por qué. No te inventes requisitos que no están en el enunciado ni adelantes ejercicios siguientes (nada de tests de endpoints, coverage, README ni protecciones del ex10).
+
+¡Gracias!
+~~~~
+
+### Prompts de seguimiento
+
+Después del prompt principal trabajamos paso a paso. Mis mensajes:
+
+1. *"Antes de hacerlo, me vas a decir qué cosas vas a cambiar (sin
+   cambiarlas) y iremos paso a paso."* → la IA me listó los 6 pasos y los
+   archivos que tocaría en cada uno, y me planteó 4 decisiones abiertas.
+2. *"Te confirmo"* → acepté las 4 decisiones que me propuso:
+   `target_bytes` entre 500 B y 20 MB; imagen mínima de 16x16 (SSIM
+   necesita su ventana de 11x11 y quita 5 píxeles de borde); si el
+   objetivo es ≥ que la imagen en crudo, JPEG 2000 sin pérdidas y JPEG a
+   calidad 95; empate → `"tie"`.
+3. A partir de ahí, en cada paso: la IA escribía y probaba el cambio,
+   paraba antes del commit, yo lo revisaba en VS Code y hacía el commit.
+
+### Qué hizo la IA
+
+- **`services/metrics.py`**: `ssim(a, b)` según Wang et al. (2004) con
+  `scipy.ndimage.gaussian_filter` (σ=1.5, ventana 11x11, K1=0.01,
+  K2=0.03, L=255, covarianza de población, sin contar los 5 píxeles de
+  borde). Da **exactamente** el mismo valor que
+  `skimage.metrics.structural_similarity` con los parámetros del paper.
+- **`services/battle.py`** (nuevo): `battle(img, target_bytes)` con JPEG y
+  JPEG 2000 de Pillow, todo en memoria.
+  - JPEG: búsqueda binaria de la mayor `quality` (1..95) que cabe.
+  - JPEG 2000: `quality_mode="rates"`, `ratio = crudo / objetivo`, y si
+    se pasa sube el ratio en proporción (+2 %) hasta 10 intentos. Usa la
+    wavelet 9/7 (`irreversible=True`), la del JPEG 2000 con pérdidas: a
+    igual tamaño da 1.5-2.5 dB más que la 5/3 en nuestra foto. Sin
+    pérdidas usa la 5/3.
+  - Ganador: si solo un codec cabe en el objetivo gana ese (el otro ha
+    gastado más bytes); si no, la métrica más alta; `"tie"` si empatan.
+    Esta regla la propuso la IA al escribir el servicio y la acepté.
+  - Quitó el `mode="L"` de `Image.fromarray` porque está obsoleto desde
+    Pillow 11.3 (con un array uint8 2D ya sale en gris).
+- **`app/schemas.py`**: `CodecResultOut` y `BattleOut`, con descripción en
+  cada campo y el ganador como `Literal["jpeg", "jpeg2000", "tie"]`.
+- **`app/routers/battle.py`** (nuevo) y `include_router` en `app/main.py`:
+  `POST /battle` con `file` + `target_bytes`; 400 si no es imagen o mide
+  menos de 16x16, 422 si `target_bytes` está fuera de 500..20 000 000,
+  PSNR infinito → `null`.
+- **Tests**: 10 nuevos de SSIM en `tests/test_metrics.py` (uno calculado a
+  mano con dos imágenes planas: 0.995476) y 23 en `tests/test_battle.py`
+  (honestidad del tamaño, búsqueda binaria, monotonía, casos límite,
+  reglas del ganador). Sin tests de endpoints (ex7).
+- Sin dependencias nuevas, sin tocar Dockerfiles ni compose.
+
+### Qué tuve que arreglar a mano
+
+Nada en el código. Lo probé con docker compose en mi PC con Windows y
+funcionó a la primera: se montaron las dos imágenes, comprobé que el Pillow
+del contenedor tenía soporte para JPEG 2000 y, al llamar a /battle con la
+foto del S1 y 30000 bytes, me salieron exactamente los mismos números que
+le salían a la IA (JPEG con calidad 27 y 42,95 dB; JPEG 2000 con 49,58 dB),
+tanto con curl como desde /docs. Lo único que me pasó fue que la primera
+vez el compose dio error porque no tenía Docker Desktop abierto. Lo abrí,
+esperé a que arrancara y ya fue.
+
+Antes de ponerme con esto me informé bastante por mi cuenta sobre cómo se
+trabaja con FastAPI, Docker y git, y repasé la teoría de clase (la DCT por
+bloques de 8x8, las wavelets, el PSNR y el SSIM). Por eso le pedí a la IA
+que fuéramos paso a paso: antes de tocar nada me decía qué iba a cambiar,
+yo revisaba cada cambio en VS Code y la mayoría de los commits los hice yo
+después de mirarlo.
+
+### Cómo lo he verificado
+
+En el entorno de la IA (Python 3.13, mismas versiones de `requirements`):
+
+```text
+$ python -m pytest -q
+252 passed
+(219 de antes + 10 de SSIM + 23 de tests/test_battle.py)
+
+$ flake8 app services tests
+(sin errores -> PEP8 OK)
+
+# SSIM contra scikit-image (mismos parámetros del paper), s1/foto.jpeg:
+ruido σ=20     0.17795071602747...  ==  0.17795071602747...
+blur 5x5       0.99095526045624...  ==  0.99095526045624...
+idéntica       1.0                  ==  1.0
+```
+
+Con la API levantada (`uvicorn app.main:app`) y `s1/foto.jpeg`
+(1138x1161, 1 321 218 bytes en crudo):
+
+| target_bytes | JPEG | JPEG 2000 | Gana |
+|---|---|---|---|
+| 500 | q=1 → 17 289 B (no cabe) | 481 B · 24.33 dB · SSIM 0.882 | jpeg2000 |
+| 10 000 | q=1 → 17 289 B (no cabe) | 9 998 B · 44.58 dB · 0.986 | jpeg2000 |
+| 30 000 | q=27 · 29 693 B · 42.95 dB · 0.979 | 29 392 B · 49.58 dB · 0.993 | jpeg2000 |
+| 100 000 | q=95 · 98 616 B · 62.73 dB · 0.9996 | 97 945 B · 55.08 dB · 0.997 | jpeg |
+| 2 000 000 | q=95 · 98 616 B · 62.73 dB | lossless · 218 781 B · `null` · 1.0 | jpeg2000 |
+
+```text
+$ curl -F file=@s1/foto.jpeg -F target_bytes=30000 localhost:8000/battle
+{"target_bytes":30000,"width":1138,"height":1161,"raw_size_bytes":1321218,
+ "jpeg":{"parameter":"quality=27","size_bytes":29693,"within_target":true,
+         "psnr_db":42.95,"ssim":0.9788},
+ "jpeg2000":{"parameter":"ratio=44.94","size_bytes":29392,
+             "within_target":true,"psnr_db":49.58,"ssim":0.9929},
+ "winner_psnr":"jpeg2000","winner_ssim":"jpeg2000"}
+(PSNR y SSIM recortados a 2 y 4 decimales aquí)
+
+$ curl -F file=@hola.txt -F target_bytes=30000 .../battle
+{"detail":"El archivo no es una imagen válida o está corrupto."}  [400]
+$ curl -F file=@s1/foto.jpeg -F target_bytes=100 .../battle
+{"detail":[{"type":"greater_than_equal", ... "ge":500}]}           [422]
+$ curl -F file=@8x8.png -F target_bytes=1000 .../battle
+{"detail":"La imagen tiene que medir al menos 16x16 píxeles."}     [400]
+```
+
+Lectura de los resultados:
+
+- **A bitrate bajo gana JPEG 2000 de lejos.** JPEG ni siquiera puede bajar
+  de ~17 KB: aunque cuantice casi todo a 0, cada bloque 8x8 sigue gastando
+  bits en su DC y en el fin de bloque. La wavelet trabaja sobre la imagen
+  entera y reparte los bytes entre subbandas, sin ese suelo y sin
+  artefactos de bloque.
+- **A 100 KB "gana" JPEG, pero es engañoso**: `s1/foto.jpeg` ya era un
+  JPEG. Recomprimirla en JPEG reutiliza la misma rejilla 8x8 y la misma
+  DCT que la compresión original, así que casi no pierde nada más;
+  JPEG 2000 no tiene esa ventaja. Para una batalla justa habría que usar
+  una imagen original sin comprimir (PNG).
+
+Capturas en `screenshots/p1/ex6_battle.png` (`/battle` en `/docs`, 200 y
+JSON) y `ex6_battle_curl.png` (`docker compose ps`, `jpg_2000` → `True`
+y `curl.exe` a `/battle` desde Windows).

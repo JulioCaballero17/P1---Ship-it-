@@ -27,9 +27,12 @@ Fuentes:
     - Enums en parámetros (desplegable en /docs):
       https://fastapi.tiangolo.com/tutorial/path-params/#predefined-values
     - ``enum``: https://docs.python.org/3/library/enum.html
+    - ``typing.Literal`` (``winner_psnr`` / ``winner_ssim``, ejercicio 6):
+      https://docs.pydantic.dev/latest/api/standard_library_types/#typingliteral
 """
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -119,3 +122,77 @@ class JpegEncodeOut(BaseModel):
         ),
         examples=[46.83],
     )
+
+
+# --- POST /battle (ejercicio 6) ----------------------------------------------
+
+# Los tres valores posibles del ganador. Con Literal, Pydantic solo acepta
+# estos textos y /docs los enseña en el esquema.
+Ganador = Literal["jpeg", "jpeg2000", "tie"]
+
+
+class CodecResultOut(BaseModel):
+    """Resultado de un codec en ``POST /battle``.
+
+    A diferencia de ``/jpeg/encode``, aquí SÍ se genera un archivo de
+    verdad (en memoria) con Pillow, así que ``size_bytes`` es real.
+    """
+
+    parameter: str = Field(
+        description=(
+            "Con qué se ha comprimido: \"quality=N\" (JPEG, 1..95), "
+            "\"ratio=R\" (JPEG 2000 con pérdidas, R = bytes en crudo / "
+            "bytes del archivo) o \"lossless\" (JPEG 2000 sin pérdidas, "
+            "si el objetivo es >= que la imagen en crudo)."
+        ),
+        examples=["quality=27"],
+    )
+    size_bytes: int = Field(description="Tamaño REAL del archivo "
+                                        "comprimido, en bytes.",
+                            examples=[29693])
+    within_target: bool = Field(
+        description=(
+            "true si size_bytes <= target_bytes. false si el codec no "
+            "puede bajar tanto (por ejemplo JPEG con objetivos muy "
+            "pequeños: ni con calidad 1 cabe)."
+        ),
+        examples=[True],
+    )
+    psnr_db: float | None = Field(
+        description=(
+            "PSNR en dB entre la imagen en gris original y la "
+            "decodificada. null si es infinito (sin pérdidas): JSON no "
+            "puede representar Infinity."
+        ),
+        examples=[42.95],
+    )
+    ssim: float = Field(description="SSIM medio (Wang et al. 2004): 1 = "
+                                    "idéntica; cuanto más bajo, peor.",
+                        examples=[0.9788])
+
+
+class BattleOut(BaseModel):
+    """Resultado de ``POST /battle``: JPEG vs JPEG 2000 con el mismo
+    tamaño objetivo, en escala de grises."""
+
+    target_bytes: int = Field(description="Tamaño objetivo pedido, en "
+                                          "bytes.", examples=[30000])
+    width: int = Field(description="Ancho de la imagen en píxeles.",
+                       examples=[1138])
+    height: int = Field(description="Alto de la imagen en píxeles.",
+                        examples=[1161])
+    raw_size_bytes: int = Field(description="Tamaño sin comprimir: 1 byte "
+                                            "por píxel (gris).",
+                                examples=[1321218])
+    jpeg: CodecResultOut = Field(description="Resultado de JPEG.")
+    jpeg2000: CodecResultOut = Field(description="Resultado de JPEG 2000.")
+    winner_psnr: Ganador = Field(
+        description=(
+            "Ganador en PSNR. Si solo un codec cabe en el objetivo, gana "
+            "ese; si no, el de PSNR más alto; \"tie\" si empatan."
+        ),
+        examples=["jpeg2000"],
+    )
+    winner_ssim: Ganador = Field(description="Ganador en SSIM (mismas "
+                                             "reglas que winner_psnr).",
+                                 examples=["jpeg2000"])
