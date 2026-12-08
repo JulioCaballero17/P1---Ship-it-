@@ -1522,7 +1522,21 @@ Después del prompt principal trabajamos paso a paso. Mis mensajes:
 
 ### Qué tuve que arreglar a mano
 
-TODO (Carrascal): rellenar después de probarlo con Docker.
+Nada en el código. Lo probé con docker compose en mi PC con Windows y
+funcionó a la primera: se montaron las dos imágenes, comprobé que el Pillow
+del contenedor tenía soporte para JPEG 2000 y, al llamar a /battle con la
+foto del S1 y 30000 bytes, me salieron exactamente los mismos números que
+le salían a la IA (JPEG con calidad 27 y 42,95 dB; JPEG 2000 con 49,58 dB),
+tanto con curl como desde /docs. Lo único que me pasó fue que la primera
+vez el compose dio error porque no tenía Docker Desktop abierto. Lo abrí,
+esperé a que arrancara y ya fue.
+
+Antes de ponerme con esto me informé bastante por mi cuenta sobre cómo se
+trabaja con FastAPI, Docker y git, y repasé la teoría de clase (la DCT por
+bloques de 8x8, las wavelets, el PSNR y el SSIM). Por eso le pedí a la IA
+que fuéramos paso a paso: antes de tocar nada me decía qué iba a cambiar,
+yo revisaba cada cambio en VS Code y la mayoría de los commits los hice yo
+después de mirarlo.
 
 ### Cómo lo he verificado
 
@@ -1584,4 +1598,6 @@ Lectura de los resultados:
   JPEG 2000 no tiene esa ventaja. Para una batalla justa habría que usar
   una imagen original sin comprimir (PNG).
 
-Captura de `/battle` en `/docs` en `screenshots/p1/ex6_battle.png`.
+Capturas en `screenshots/p1/ex6_battle.png` (`/battle` en `/docs`, 200 y
+JSON) y `ex6_battle_curl.png` (`docker compose ps`, `jpg_2000` → `True`
+y `curl.exe` a `/battle` desde Windows).
