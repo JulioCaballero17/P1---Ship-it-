@@ -26,8 +26,10 @@ import math
 from io import BytesIO
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import (APIRouter, Depends, File, Form, HTTPException,
+                     UploadFile)
 
+from app.limites import comprobar_pixeles, limitar_concurrencia
 from app.schemas import BattleOut, CodecResultOut
 from services.battle import LADO_MINIMO, CodecResult, battle
 from services.mini_jpeg import load_grayscale
@@ -43,7 +45,10 @@ TARGET_MAX = 20_000_000
 
 # Sin prefix: la ruta es /battle tal cual. tags=["battle"] -> su propio
 # grupo en /docs.
-router = APIRouter(tags=["battle"])
+# Ejercicio 10 (AI_ATTACKS.md, A12): como mucho MAX_PESADAS peticiones
+# de este router a la vez; las demás, 503 al momento (app/limites.py).
+router = APIRouter(tags=["battle"],
+                   dependencies=[Depends(limitar_concurrencia)])
 
 
 def _a_salida(resultado: CodecResult) -> CodecResultOut:
@@ -88,6 +93,9 @@ def battle_endpoint(
     # aparte, así que comprimir varias veces (~0.5 s con la foto del S1)
     # no bloquea al resto de peticiones. Mismo criterio que jpeg.py.
     datos = file.file.read()
+    # Ejercicio 10 (AI_ATTACKS.md, A2/A3): 413 si tiene demasiados
+    # píxeles, mirando solo la cabecera (sin decodificar la imagen).
+    comprobar_pixeles(datos)
     try:
         img = load_grayscale(BytesIO(datos))
     except (OSError, ValueError):

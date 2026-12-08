@@ -46,10 +46,12 @@ from io import BytesIO
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import (APIRouter, Depends, File, Form, HTTPException,
+                     UploadFile)
 from fastapi.responses import Response
 from PIL import Image
 
+from app.limites import comprobar_pixeles, limitar_concurrencia
 from app.schemas import ChromaMode
 from services.chroma import subsample_chroma
 from services.ffmpeg_runner import FFmpegTimeoutError, ffmpeg_work_dir
@@ -57,7 +59,10 @@ from services.resize import FFmpegError, resize
 
 # prefix="/image": las rutas quedan como /image/resize y /image/chroma.
 # tags=["image"]: en /docs salen juntas bajo "image".
-router = APIRouter(prefix="/image", tags=["image"])
+# Ejercicio 10 (AI_ATTACKS.md, A12): como mucho MAX_PESADAS peticiones
+# de este router a la vez; las demás, 503 al momento (app/limites.py).
+router = APIRouter(prefix="/image", tags=["image"],
+                   dependencies=[Depends(limitar_concurrencia)])
 
 # Para /docs y /openapi.json: la respuesta 200 es un PNG (no JSON). Así
 # Swagger UI sabe que tiene que enseñar la imagen como preview.
@@ -92,6 +97,9 @@ def _leer_imagen(archivo: UploadFile) -> tuple[bytes, tuple[int, int]]:
     datos = archivo.file.read()
     if not datos:
         raise HTTPException(status_code=400, detail="El archivo está vacío.")
+    # Ejercicio 10 (AI_ATTACKS.md, A2/A3): antes de decodificar nada,
+    # mirar en la cabecera cuántos píxeles tiene -> 413 si es una bomba.
+    comprobar_pixeles(datos)
     try:
         # BytesIO convierte los bytes en un objeto tipo archivo, que es lo
         # que acepta Image.open. load() decodifica la imagen entera, así

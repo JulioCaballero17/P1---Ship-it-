@@ -26,14 +26,19 @@ import math
 from io import BytesIO
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import (APIRouter, Depends, File, Form, HTTPException,
+                     UploadFile)
 
+from app.limites import comprobar_pixeles, limitar_concurrencia
 from app.schemas import JpegEncodeOut
 from services.mini_jpeg import compress, estimate_size_bytes, load_grayscale
 
 # prefix="/jpeg" -> la ruta queda como /jpeg/encode; tags=["jpeg"] -> grupo
 # "jpeg" en /docs.
-router = APIRouter(prefix="/jpeg", tags=["jpeg"])
+# Ejercicio 10 (AI_ATTACKS.md, A12): como mucho MAX_PESADAS peticiones
+# de este router a la vez; las demás, 503 al momento (app/limites.py).
+router = APIRouter(prefix="/jpeg", tags=["jpeg"],
+                   dependencies=[Depends(limitar_concurrencia)])
 
 
 @router.post("/encode", response_model=JpegEncodeOut)
@@ -63,6 +68,9 @@ def encode(
     # Leemos los bytes de la subida (endpoint "def": lectura síncrona, ver
     # el comentario en app/routers/image.py).
     datos = file.file.read()
+    # Ejercicio 10 (AI_ATTACKS.md, A2/A3): 413 si tiene demasiados
+    # píxeles, mirando solo la cabecera (sin decodificar la imagen).
+    comprobar_pixeles(datos)
     try:
         # BytesIO = los bytes envueltos en un objeto tipo archivo. Así
         # load_grayscale (Image.open por dentro) lee desde memoria, sin
