@@ -82,6 +82,46 @@ services:
     # https://docs.docker.com/compose/how-tos/startup-order/
     depends_on:
       - ffmpeg
+    # Ejercicio 9 (AI_REVIEW.md, P1, R8): endurecer el contenedor.
+    #   read_only: true    -> el sistema de archivos del contenedor es de
+    #                         solo lectura: si alguien consiguiera ejecutar
+    #                         código, no podría modificar el código ni los
+    #                         programas. Solo se puede escribir en los
+    #                         volúmenes (/data) y en /tmp (abajo).
+    #   tmpfs: /tmp        -> /tmp en memoria, vacío en cada arranque. Ahí
+    #                         van los temporales (stderr de ffmpeg, carpetas
+    #                         de tempfile en modo local, el .coverage de
+    #                         pytest...).
+    #   cap_drop: [ALL]    -> quita todas las "capabilities" de Linux
+    #                         (cambiar dueños de archivos, abrir puertos
+    #                         <1024, etc.): no necesitamos ninguna.
+    #   no-new-privileges  -> ningún proceso puede ganar más permisos de
+    #                         los que tiene (por ejemplo con un binario
+    #                         setuid).
+    # https://docs.docker.com/reference/compose-file/services/#read_only
+    # https://docs.docker.com/reference/compose-file/services/#tmpfs
+    # https://docs.docker.com/reference/compose-file/services/#cap_add
+    # https://docs.docker.com/reference/compose-file/services/#security_opt
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    # Ejercicio 9 (AI_REVIEW.md, P1, R9): healthcheck. Docker llama a
+    # /health cada 30 s; si falla 3 veces seguidas, el contenedor sale como
+    # "unhealthy" en "docker compose ps". La imagen no tiene curl (no lo
+    # metemos solo para esto), así que se hace con Python: urlopen lanza
+    # una excepción (código de salida != 0) si no responde o no da 200.
+    # https://docs.docker.com/reference/compose-file/services/#healthcheck
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     # Usuario: NO se pone "user:" aquí; la imagen de la API ya trae
     # "USER 1000:1000" en su Dockerfile (así también corre como 1000 si se
     # usa sola, como en el ex1).
@@ -112,6 +152,16 @@ services:
     # "USER 1000:1000".
     # Sin "init: true": worker.sh maneja SIGTERM con "trap" y espera a sus
     # propios hijos (wait), así que no hace falta un init (tini) delante.
+    # Ejercicio 9: el mismo endurecimiento que la API (ver arriba).
+    # worker.sh solo escribe en /data (la cola y las imágenes) y en /tmp
+    # (el stderr de cada ffmpeg).
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
 
 # Volúmenes con nombre del proyecto. Docker lo crea la primera vez (como
 # practice1_shared-data) y lo GUARDA entre "up" y "down"; solo se borra con
