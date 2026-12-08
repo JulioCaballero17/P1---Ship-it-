@@ -8,13 +8,31 @@ Fuente (sección "conftest.py: sharing fixtures across multiple files"):
 https://docs.pytest.org/en/stable/reference/fixtures.html
 """
 
+import os
+import shutil
 from pathlib import Path
 
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.main import app
+from tests.helpers import imagen_a_bytes
 
 # Raíz del repo: este archivo está en <repo>/tests/conftest.py.
 RAIZ_REPO = Path(__file__).resolve().parent.parent
+
+# Ex7: copia de las variables FFMPEG_* tal y como estaban al arrancar
+# pytest, ANTES de que la fixture autouse de abajo las borre. Dentro de
+# "docker compose run api pytest" valen FFMPEG_MODE=volume y compañía (las
+# pone el compose); así los tests de integración saben que hay un worker de
+# FFmpeg al otro lado del volumen y pueden usarlo de verdad.
+FFMPEG_ENTORNO_ORIGINAL = {
+    nombre: os.environ[nombre]
+    for nombre in ("FFMPEG_MODE", "FFMPEG_SHARED_DIR", "FFMPEG_TIMEOUT")
+    if nombre in os.environ
+}
 
 
 @pytest.fixture
@@ -59,3 +77,49 @@ def ffmpeg_en_modo_local(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     for nombre in ("FFMPEG_MODE", "FFMPEG_SHARED_DIR", "FFMPEG_TIMEOUT"):
         monkeypatch.delenv(nombre, raising=False)
+
+
+# --- Ex7: fixtures para los tests de los endpoints -------------------------
+
+@pytest.fixture
+def client() -> TestClient:
+    """Cliente de pruebas de FastAPI: hace peticiones HTTP a la app en
+    memoria, sin levantar uvicorn ni abrir ningún puerto.
+    Fuente: https://fastapi.tiangolo.com/tutorial/testing/
+    """
+    return TestClient(app)
+
+
+@pytest.fixture
+def png_color() -> bytes:
+    """PNG en color de 64x48 con un degradado (no es plano, así la
+    compresión y el submuestreo hacen algo)."""
+    x = np.linspace(0, 255, 64, dtype=np.uint8)
+    rgb = np.zeros((48, 64, 3), dtype=np.uint8)
+    rgb[..., 0] = x                 # rojo crece hacia la derecha
+    rgb[..., 1] = x[::-1]           # verde decrece
+    rgb[..., 2] = 128
+    return imagen_a_bytes(Image.fromarray(rgb))
+
+
+@pytest.fixture
+def ffmpeg_de_verdad(monkeypatch: pytest.MonkeyPatch) -> str:
+    """Para los tests que ejecutan ffmpeg DE VERDAD a través de la API.
+
+    - Dentro de docker compose (FFMPEG_MODE=volume al arrancar): vuelve a
+      poner las variables del compose, así la API deja el trabajo en el
+      volumen y lo hace el contenedor de FFmpeg. Es la prueba de que los
+      dos contenedores se hablan (ex5) también desde los tests.
+    - Fuera de Docker: modo local si hay ffmpeg instalado.
+    - Si no hay ninguna de las dos cosas: skip.
+
+    Returns:
+        El modo con el que se va a ejecutar ("volume" o "local").
+    """
+    if FFMPEG_ENTORNO_ORIGINAL.get("FFMPEG_MODE") == "volume":
+        for nombre, valor in FFMPEG_ENTORNO_ORIGINAL.items():
+            monkeypatch.setenv(nombre, valor)
+        return "volume"
+    if shutil.which("ffmpeg"):
+        return "local"
+    pytest.skip("no hay ffmpeg local ni worker de FFmpeg (docker compose)")
