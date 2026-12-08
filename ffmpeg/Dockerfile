@@ -21,55 +21,51 @@
 #   - Referencia del Dockerfile: https://docs.docker.com/reference/dockerfile/
 #   - Buenas prácticas (apt-get, USER...):
 #     https://docs.docker.com/build/building/best-practices/
-#   - Imagen base oficial de Debian: https://hub.docker.com/_/debian
-#   - Paquete ffmpeg en Debian 12 "bookworm":
-#     https://packages.debian.org/bookworm/ffmpeg
+#   - Imagen base oficial de Alpine: https://hub.docker.com/_/alpine
+#   - Paquete ffmpeg de Alpine 3.24:
+#     https://pkgs.alpinelinux.org/packages?name=ffmpeg&branch=v3.24
+#   - apk add --no-cache:
+#     https://wiki.alpinelinux.org/wiki/Alpine_Package_Keeper
+#
+# Ejercicio 9 (AI_REVIEW.md, P1, R13): antes la base era debian:bookworm-slim
+# y "apt-get install ffmpeg" ocupaba 471 MB (Debian empaqueta ffmpeg con
+# soporte para casi todo y arrastra muchísimas librerías). Ahora la base es
+# Alpine, una distribución mínima pensada para contenedores (musl + busybox),
+# y su paquete de ffmpeg es mucho más ligero. worker.sh es sh POSIX, así que
+# funciona igual con el sh de busybox.
 
-# Imagen base OFICIAL de Debian (Docker Official Image), release concreta
-# "bookworm" (Debian 12), nunca "latest". Variante "slim": Debian sin
-# documentación ni locales extra, mucho más pequeña.
+# Imagen base OFICIAL de Alpine, versión concreta (3.24), nunca "latest".
 # No existe una imagen oficial de FFmpeg en Docker Hub, así que partimos de
-# una base oficial y le instalamos el paquete ffmpeg de los repos de Debian.
-FROM debian:bookworm-slim
+# una base oficial y le instalamos el paquete ffmpeg de sus repos.
+FROM alpine:3.24
 
-# Instalamos FFmpeg y limpiamos la caché de apt, TODO en una sola capa:
-#   apt-get update             -> descarga la lista de paquetes (la imagen
-#                                 base viene sin ella).
-#   apt-get install -y         -> instala sin preguntar "¿continuar? [Y/n]".
-#   --no-install-recommends    -> solo las dependencias obligatorias, no las
-#                                 "recomendadas" (imagen más pequeña).
-#   ffmpeg                     -> paquete que trae los binarios ffmpeg y
-#                                 ffprobe (en bookworm, FFmpeg 5.1.x).
-#   rm -rf /var/lib/apt/lists/* -> borra la lista de paquetes descargada en
-#                                 el update: no hace falta en tiempo de
-#                                 ejecución y ocupa decenas de MB.
-# Va en el MISMO RUN porque cada instrucción crea una capa: si borráramos
-# en otro RUN, los archivos seguirían ocupando sitio en la capa anterior.
-# (Los .deb descargados ya los borra sola la imagen oficial de Debian con
-# su configuración "docker-clean" de apt.)
-# No fijamos la versión exacta del paquete (ffmpeg=7:5.1.x-...): Debian
-# retira de sus mirrors la versión vieja al sacar un parche de seguridad y
-# el build dejaría de funcionar. La release "bookworm" ya fija la rama 5.1.
-# Por eso desactivamos ese aviso del linter (hadolint, regla DL3008):
-# https://github.com/hadolint/hadolint/wiki/DL3008
-# hadolint ignore=DL3008
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
+# Instalamos FFmpeg:
+#   apk add      -> el gestor de paquetes de Alpine (como apt-get).
+#   --no-cache   -> descarga el índice de paquetes al vuelo y NO lo guarda
+#                   en la imagen (equivale al "apt-get update" + "rm -rf
+#                   /var/lib/apt/lists/*" que hacíamos en Debian).
+# No fijamos la versión exacta del paquete por lo mismo que en Debian: el
+# repo de Alpine 3.24 retira la versión vieja cuando sale un parche y el
+# build dejaría de funcionar. La release 3.24 ya fija la rama de ffmpeg.
+# https://github.com/hadolint/hadolint/wiki/DL3018
+# hadolint ignore=DL3018
+RUN apk add --no-cache ffmpeg
 
-# Creamos un usuario normal (no root) para ejecutar ffmpeg y la carpeta de
-# trabajo /data, que le pertenece:
-#   useradd --uid 1000         -> UID fijo y conocido (el típico del primer
-#                                 usuario en Linux), útil para los permisos
-#                                 del volumen compartido en el ex5.
-#   --user-group               -> crea también un grupo "ffmpeg" (GID 1000).
-#   --no-create-home           -> no necesita carpeta personal.
-#   --shell /usr/sbin/nologin  -> no es un usuario para iniciar sesión.
-#   mkdir -p /data + chown     -> /data existe y es del usuario ffmpeg, así
-#                                 puede escribir ahí los archivos de salida.
+# Usuario normal (no root) con UID/GID 1000 y la carpeta /data, igual que
+# antes (en Alpine los comandos son los de busybox, no useradd):
+#   addgroup -g 1000 ffmpeg            -> grupo "ffmpeg" con GID 1000.
+#   adduser -D -H -u 1000 -G ffmpeg    -> usuario "ffmpeg" con UID 1000 en
+#                                         ese grupo, sin contraseña (-D) y
+#                                         sin carpeta personal (-H).
+#   -s /sbin/nologin                   -> no es un usuario para iniciar
+#                                         sesión.
+#   mkdir -p /data + chown             -> /data existe y es del UID 1000,
+#                                         como en la imagen de la API (ver
+#                                         el comentario del Dockerfile de
+#                                         la raíz sobre el volumen).
 # https://docs.docker.com/build/building/best-practices/#user
-RUN useradd --uid 1000 --user-group --no-create-home \
-        --shell /usr/sbin/nologin ffmpeg \
+RUN addgroup -g 1000 ffmpeg \
+    && adduser -D -H -u 1000 -G ffmpeg -s /sbin/nologin ffmpeg \
     && mkdir -p /data \
     && chown ffmpeg:ffmpeg /data
 
