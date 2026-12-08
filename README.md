@@ -1,1 +1,273 @@
-# s1-build-your-own-jpeg
+# practice1 · JPEG as a Service
+
+API hecha con FastAPI y Docker para la práctica P1 de Sistemes de Codificació (UPF). Coge lo que hicimos en el seminario S1 ("Build your own JPEG": conversión de color, submuestreo de croma, un mini-JPEG con DCT, la batalla JPEG vs JPEG 2000…) y lo pone detrás de una API, en contenedores.
+
+Son dos contenedores que se levantan juntos con `docker compose`:
+
+- **api**: la API en Python (FastAPI + uvicorn). Hace todo lo que es numpy/Pillow: color, mini-JPEG y la batalla.
+- **ffmpeg**: un contenedor que solo tiene ffmpeg y un script que va haciendo los trabajos que le deja la API (resize y croma).
+
+Se comunican por un volumen compartido, no por la red. Abajo está el diagrama.
+
+## Endpoints
+
+| Método y ruta | Qué hace | Entrada | Salida |
+|---|---|---|---|
+| `GET /health` | Comprueba que la API está viva | nada | `{"status": "ok"}` |
+| `POST /color/rgb-to-yuv` | Convierte un color RGB a YUV (YCbCr de JPEG) | JSON `r`, `g`, `b` (0..255) | JSON `y`, `u`, `v` |
+| `POST /image/resize` | Hace la imagen N veces más pequeña (con ffmpeg) | imagen + `factor` (2..16) | PNG |
+| `POST /image/chroma` | Pasa la imagen por 4:4:4, 4:2:2 o 4:2:0 (con ffmpeg) | imagen + `mode` | PNG |
+| `POST /jpeg/encode` | Nuestro mini-JPEG del S1 (en gris): tamaño estimado y PSNR | imagen + `q` (1..100, por defecto 50) | JSON |
+| `POST /battle` | JPEG vs JPEG 2000 con un tamaño máximo: PSNR y SSIM de cada uno | imagen + `target_bytes` (500..20 000 000) | JSON |
+
+La documentación interactiva (Swagger) está en **http://localhost:8000/docs**: desde ahí se puede probar todo sin escribir ningún comando.
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    cliente["Cliente<br/>curl · navegador · /docs"] -->|"HTTP :8000"| main
+
+    subgraph api["Contenedor api (FastAPI, UID 1000)"]
+        main["app/main.py<br/>GET /health"] --> rcolor["routers/color.py<br/>POST /color/rgb-to-yuv"]
+        main --> rimage["routers/image.py<br/>POST /image/resize · /image/chroma"]
+        main --> rjpeg["routers/jpeg.py<br/>POST /jpeg/encode"]
+        main --> rbattle["routers/battle.py<br/>POST /battle"]
+
+        rcolor --> scolor["services/color.py"]
+        rimage --> sresize["services/resize.py"]
+        rimage --> schroma["services/chroma.py"]
+        rjpeg --> smini["services/mini_jpeg.py"]
+        smini --> sdct["services/dct.py"]
+        smini --> szig["services/zigzag.py"]
+        smini --> srle["services/rle.py"]
+        smini --> smetrics["services/metrics.py"]
+        rbattle --> sbattle["services/battle.py<br/>Pillow: JPEG + JPEG 2000"]
+        sbattle --> smetrics
+        sresize --> runner["services/ffmpeg_runner.py"]
+        schroma --> runner
+    end
+
+    runner -->|"escribe id.job"| vol[("volumen shared-data<br/>/data/jobs")]
+    vol -->|"lee id.job"| worker
+
+    subgraph ff["Contenedor ffmpeg (UID 1000)"]
+        worker["worker.sh"] --> ffmpeg["ffmpeg"]
+    end
+
+    worker -->|"escribe id.done / id.err"| vol
+```
+
+Cómo funciona una petición de `/image/resize` o `/image/chroma` dentro de Docker:
+
+1. La API guarda la imagen subida en una carpeta nueva dentro del volumen (`/data/work/req-…/`).
+2. Deja en `/data/jobs/` un archivo `id.job` con los argumentos de ffmpeg, uno por línea. La imagen no viaja en el trabajo: el worker la encuentra en la misma ruta, porque el volumen está montado en `/data` en los dos contenedores.
+3. El `worker.sh` del contenedor de FFmpeg mira la carpeta cada medio segundo, coge el trabajo y lanza ffmpeg.
+4. ffmpeg lee la entrada y escribe `salida.png` en esa misma carpeta.
+5. El worker deja `id.done` si ha ido bien, o `id.err` con el error.
+6. La API, que estaba esperando, lee `salida.png`, la devuelve al cliente y borra la carpeta. Si en 30 s no hay respuesta (por ejemplo, el contenedor de FFmpeg está parado), devuelve un 500.
+
+El resto de endpoints no usan ffmpeg: se resuelven dentro de la API. Sin docker compose (en local), la API llama a ffmpeg directamente si lo tienes instalado. Por qué elegimos el volumen compartido está en [EX5_JUSTIFICATION.md](EX5_JUSTIFICATION.md).
+
+## Cómo arrancarlo (con Docker)
+
+Solo necesitas **git** y **Docker Desktop** (en Linux, Docker Engine con el plugin de compose). No hace falta tener Python ni ffmpeg instalados.
+
+1. Abre Docker Desktop y espera a que ponga *Engine running*.
+2. Clona el repo y entra en la carpeta:
+
+   ```bash
+   git clone https://github.com/JulioCaballero17/P1---Ship-it-.git
+   cd P1---Ship-it-
+   ```
+
+3. Construye y levanta los dos contenedores (la primera vez tarda un par de minutos):
+
+   ```bash
+   docker compose up --build -d
+   docker compose ps
+   ```
+
+   Tienen que salir `api` y `ffmpeg` en estado *Up*.
+
+4. Comprueba que responde:
+
+   ```bash
+   curl http://localhost:8000/health
+   ```
+
+   Respuesta: `{"status":"ok"}`. Ya puedes abrir **http://localhost:8000/docs**.
+
+5. Para pararlo todo:
+
+   ```bash
+   docker compose down
+   ```
+
+Si quieres ver lo que va haciendo el contenedor de FFmpeg: `docker compose logs -f ffmpeg`.
+
+## Ejemplos con curl
+
+Los ejemplos usan la foto del S1 (`s1/foto.jpeg`) y se lanzan desde la raíz del repo, con los contenedores levantados.
+
+> **En Windows (PowerShell)** escribe `curl.exe` en vez de `curl`: en PowerShell, `curl` es otro comando. El ejemplo de color (el del JSON) tiene su versión de PowerShell aparte, porque las comillas dan guerra.
+
+### GET /health
+
+```bash
+curl http://localhost:8000/health
+```
+```json
+{"status":"ok"}
+```
+
+### POST /color/rgb-to-yuv
+
+```bash
+curl -X POST http://localhost:8000/color/rgb-to-yuv \
+     -H "Content-Type: application/json" \
+     -d '{"r": 255, "g": 0, "b": 0}'
+```
+```json
+{"y":76.24499999999999,"u":84.97232,"v":255.5}
+```
+
+En PowerShell:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/color/rgb-to-yuv `
+  -ContentType "application/json" -Body '{"r": 255, "g": 0, "b": 0}'
+```
+
+Los valores no se redondean (el `76.24499999999999` es 0.299 x 255 con el error normal de un float). El rojo puro da `v = 255.5`, que no cabe en 8 bits, y la API lo devuelve tal cual a propósito: es la pregunta del ejercicio 2 del S1.
+
+### POST /image/resize
+
+```bash
+curl -X POST http://localhost:8000/image/resize \
+     -F "file=@s1/foto.jpeg" -F "factor=4" \
+     -o foto_cuarto.png
+```
+
+Guarda en `foto_cuarto.png` la foto 4 veces más pequeña (de 1138x1161 a 284x290).
+
+### POST /image/chroma
+
+```bash
+curl -X POST http://localhost:8000/image/chroma \
+     -F "file=@s1/foto.jpeg" -F "mode=4:2:0" \
+     -o foto_420.png
+```
+
+Devuelve un PNG del mismo tamaño, pero con el color guardado a una cuarta parte de resolución. `mode` puede ser `4:4:4`, `4:2:2` o `4:2:0`.
+
+### POST /jpeg/encode
+
+```bash
+curl -X POST http://localhost:8000/jpeg/encode \
+     -F "file=@s1/foto.jpeg" -F "q=50"
+```
+```json
+{"quality":50,"width":1136,"height":1160,"rle_pairs":76594,"estimated_size_bytes":153188,"psnr_db":46.83…}
+```
+
+Ojo: el mini-JPEG no genera un archivo de verdad (no tiene Huffman ni cabeceras). `estimated_size_bytes` es solo una estimación (pares RLE x 2 bytes) y la imagen se recorta a múltiplo de 8.
+
+### POST /battle
+
+```bash
+curl -X POST http://localhost:8000/battle \
+     -F "file=@s1/foto.jpeg" -F "target_bytes=30000"
+```
+```json
+{"target_bytes":30000,"width":1138,"height":1161,"raw_size_bytes":1321218,
+ "jpeg":{"parameter":"quality=27","size_bytes":29693,"within_target":true,"psnr_db":42.95…,"ssim":0.978…},
+ "jpeg2000":{"parameter":"ratio=44.94","size_bytes":29392,"within_target":true,"psnr_db":49.58…,"ssim":0.992…},
+ "winner_psnr":"jpeg2000","winner_ssim":"jpeg2000"}
+```
+
+Para cada codec busca la mejor calidad que cabe en `target_bytes` (archivos de verdad, hechos con Pillow) y compara la calidad con PSNR y SSIM. Con objetivos pequeños JPEG ni siquiera llega (con esta foto no baja de unos 17 KB) y gana JPEG 2000.
+
+### Si algo va mal
+
+| Código | Cuándo |
+|---|---|
+| 400 | El archivo no es una imagen, está vacío o es demasiado pequeño |
+| 422 | Falta un campo o un valor está fuera de rango (por ejemplo `factor=1` o `r=300`) |
+| 500 | ffmpeg ha fallado o el contenedor de FFmpeg no responde |
+
+## Tests
+
+Dentro de Docker (con la imagen ya construida):
+
+```bash
+docker compose run --rm api pytest
+```
+
+Sale el resultado de los tests y una tabla de cobertura; falla si la cobertura baja del 70 %. Ahora mismo está en el 99 %. Los tests de `/image/resize` y `/image/chroma` mandan el trabajo de verdad al contenedor de FFmpeg (se ve en `docker compose logs ffmpeg`).
+
+## Sin Docker (para programar)
+
+Hace falta **Python 3.13** (el mismo que la imagen) y, para `/image/resize` y `/image/chroma`, **ffmpeg** instalado en el sistema.
+
+```bash
+python3.13 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+uvicorn app.main:app --reload      # API en http://localhost:8000
+python -m pytest                   # tests + cobertura
+flake8 app services tests          # estilo (PEP 8)
+```
+
+En local, la API llama a ffmpeg directamente (no hace falta el worker).
+
+## Configuración
+
+Variables de entorno que lee la API (en `docker-compose.yml` ya están puestas):
+
+| Variable | Por defecto | Para qué |
+|---|---|---|
+| `FFMPEG_MODE` | `local` | `local`: ffmpeg en la misma máquina. `volume`: lo hace el contenedor de FFmpeg |
+| `FFMPEG_SHARED_DIR` | `/data` | Dónde está montado el volumen compartido |
+| `FFMPEG_TIMEOUT` | `30` | Segundos que la API espera al worker antes de dar un 500 |
+
+El worker lee `FFMPEG_JOBS_DIR` (por defecto `/data/jobs`).
+
+## Estructura del repo
+
+```text
+app/                  la API
+  main.py             crea la app, GET /health y registra los routers
+  schemas.py          modelos de entrada y salida (Pydantic)
+  routers/            un archivo por grupo de endpoints
+services/             la lógica del S1, sin nada de HTTP
+  color.py            RGB <-> YUV
+  resize.py           resize con ffmpeg
+  chroma.py           submuestreo de croma con ffmpeg
+  ffmpeg_runner.py    ejecuta ffmpeg en local o a través del volumen
+  dct.py zigzag.py rle.py mini_jpeg.py   el mini-JPEG
+  metrics.py          MSE, PSNR y SSIM
+  battle.py           JPEG vs JPEG 2000
+  dwt.py              DWT del S1 (no la usa ningún endpoint)
+tests/                tests de pytest (servicios y endpoints)
+ffmpeg/               Dockerfile y worker.sh del contenedor de FFmpeg
+s1/                   el código y los resultados originales del S1
+screenshots/p1/       capturas de cada ejercicio
+Dockerfile            imagen de la API
+docker-compose.yml    los dos contenedores y el volumen
+PROMPTS.md            los prompts que usamos con IA en cada ejercicio
+EX5_JUSTIFICATION.md  por qué el volumen compartido (ejercicio 5)
+AI_REVIEW.md          revisión del código con IA (S1)
+```
+
+## Problemas típicos
+
+- **`failed to connect to the docker API`** o **`Cannot connect to the Docker daemon`**: Docker Desktop no está abierto o no ha terminado de arrancar.
+- **`port is already allocated`** en el 8000: tienes otra cosa usando el puerto (por ejemplo un `uvicorn` local o un contenedor viejo). Páralo, o mira qué es con `docker ps`.
+- **500 "El worker de ffmpeg no responde"**: el contenedor de FFmpeg está parado. `docker compose ps` y `docker compose up -d`.
+- **En PowerShell, `curl` da un error raro de parámetros**: usa `curl.exe`.
+- **Cambias el código y no se nota en Docker**: hay que reconstruir con `docker compose up --build -d`.
+
+## Autores
+
+Julio Caballero y Alex Carrascal. Los prompts de IA y lo que tuvimos que arreglar a mano en cada ejercicio están en [PROMPTS.md](PROMPTS.md).
