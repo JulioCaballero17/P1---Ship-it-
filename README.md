@@ -120,13 +120,16 @@ Si quieres ver lo que va haciendo el contenedor de FFmpeg: `docker compose logs 
 
 Los ejemplos usan la foto del S1 (`s1/foto.jpeg`) y se lanzan desde la raíz del repo, con los contenedores levantados.
 
-> **En Windows (PowerShell)** escribe `curl.exe` en vez de `curl`: en PowerShell, `curl` es otro comando. El ejemplo de color (el del JSON) tiene su versión de PowerShell aparte, porque las comillas dan guerra.
+> **En Windows (PowerShell)** usa la versión de PowerShell que va debajo de cada ejemplo: escribe `curl.exe` (en PowerShell, `curl` es otro comando) y pon cada comando en una sola línea (la `\` del final de línea solo funciona en bash, la terminal de macOS y Linux).
 
 ### GET /health
 
 ```bash
 curl http://localhost:8000/health
 ```
+
+En PowerShell: `curl.exe http://localhost:8000/health`
+
 ```json
 {"status":"ok"}
 ```
@@ -142,7 +145,7 @@ curl -X POST http://localhost:8000/color/rgb-to-yuv \
 {"y":76.24499999999999,"u":84.97232,"v":255.5}
 ```
 
-En PowerShell:
+En PowerShell (aquí mejor `Invoke-RestMethod` que curl, por las comillas del JSON):
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://localhost:8000/color/rgb-to-yuv `
@@ -159,6 +162,12 @@ curl -X POST http://localhost:8000/image/resize \
      -o foto_cuarto.png
 ```
 
+En PowerShell (en una sola línea):
+
+```powershell
+curl.exe -X POST http://localhost:8000/image/resize -F "file=@s1/foto.jpeg" -F "factor=4" -o foto_cuarto.png
+```
+
 Guarda en `foto_cuarto.png` la foto 4 veces más pequeña (de 1138x1161 a 284x290).
 
 ### POST /image/chroma
@@ -169,6 +178,12 @@ curl -X POST http://localhost:8000/image/chroma \
      -o foto_420.png
 ```
 
+En PowerShell (en una sola línea):
+
+```powershell
+curl.exe -X POST http://localhost:8000/image/chroma -F "file=@s1/foto.jpeg" -F "mode=4:2:0" -o foto_420.png
+```
+
 Devuelve un PNG del mismo tamaño, pero con el color guardado a una cuarta parte de resolución. `mode` puede ser `4:4:4`, `4:2:2` o `4:2:0`.
 
 ### POST /jpeg/encode
@@ -176,6 +191,12 @@ Devuelve un PNG del mismo tamaño, pero con el color guardado a una cuarta parte
 ```bash
 curl -X POST http://localhost:8000/jpeg/encode \
      -F "file=@s1/foto.jpeg" -F "q=50"
+```
+
+En PowerShell (en una sola línea):
+
+```powershell
+curl.exe -X POST http://localhost:8000/jpeg/encode -F "file=@s1/foto.jpeg" -F "q=50"
 ```
 ```json
 {"quality":50,"width":1136,"height":1160,"rle_pairs":76594,"estimated_size_bytes":153188,"psnr_db":46.83…}
@@ -188,6 +209,12 @@ Ojo: el mini-JPEG no genera un archivo de verdad (no tiene Huffman ni cabeceras)
 ```bash
 curl -X POST http://localhost:8000/battle \
      -F "file=@s1/foto.jpeg" -F "target_bytes=30000"
+```
+
+En PowerShell (en una sola línea):
+
+```powershell
+curl.exe -X POST http://localhost:8000/battle -F "file=@s1/foto.jpeg" -F "target_bytes=30000"
 ```
 ```json
 {"target_bytes":30000,"width":1138,"height":1161,"raw_size_bytes":1321218,
@@ -276,6 +303,7 @@ AI_REVIEW.md          revisión del código con IA (S1)
 - **`port is already allocated`** en el 8000: tienes otra cosa usando el puerto (por ejemplo un `uvicorn` local o un contenedor viejo). Páralo, o mira qué es con `docker ps`.
 - **500 "El worker de ffmpeg no responde"**: el contenedor de FFmpeg está parado. `docker compose ps` y `docker compose up -d`.
 - **En PowerShell, `curl` da un error raro de parámetros**: usa `curl.exe`.
+- **`/image/resize` o `/image/chroma` tardan 30 s y dan 500** y en `docker compose logs ffmpeg` no sale `arrancado, vigilando /data/jobs`: el `worker.sh` tiene finales de línea de Windows (CRLF). El repo ya lo evita con `.gitattributes`, pero si clonaste antes de ese arreglo, vuelve a clonar (o haz `git rm --cached -r . && git reset --hard`) y reconstruye con `docker compose up --build -d`.
 - **Cambias el código y no se nota en Docker**: hay que reconstruir con `docker compose up --build -d`.
 
 ## Autores
