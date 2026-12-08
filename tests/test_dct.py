@@ -165,3 +165,37 @@ def test_dct_e_idct_son_estaticos():
     b = np.full((8, 8), 128)
     np.testing.assert_allclose(DCT.dct(b), 0, atol=1e-9)
     np.testing.assert_array_equal(DCT.idct(np.zeros((8, 8))), b)
+
+
+@pytest.mark.parametrize("ruido", [-1e-12, 0.0, 1e-12])
+def test_empate_x5_no_depende_del_ruido_de_float(d, ruido):
+    """Ejercicio 9 de la P1: un coeficiente que cae JUSTO en 2.5 pasos de
+    la tabla se redondea igual (al par: 2) aunque la DCT lo dé con un poco
+    de ruido por arriba o por abajo, como pasaba entre SciPy y numpy."""
+    t = d._tabla_escalada(50)
+    f = np.zeros((8, 8))
+    f[0, 0] = 2.5 * t[0, 0] + ruido
+    assert d.quantize(f, 50)[0, 0] == 2
+
+
+def test_dct_igual_que_la_definicion(d):
+    """Ejercicio 9: la DCT con la matriz da lo mismo que la definición de
+    la DCT-II ortonormal 2D calculada con dos bucles (Wikipedia), sin
+    usar ninguna librería de DCT."""
+    rng = np.random.default_rng(5)
+    b = rng.integers(0, 256, (8, 8)).astype(float)
+    x = b - 128
+    n = 8
+    esperado = np.zeros((n, n))
+    for u in range(n):
+        for v in range(n):
+            au = np.sqrt(1 / n) if u == 0 else np.sqrt(2 / n)
+            av = np.sqrt(1 / n) if v == 0 else np.sqrt(2 / n)
+            suma = 0.0
+            for i in range(n):
+                for j in range(n):
+                    suma += (x[i, j]
+                             * np.cos(np.pi * (2 * i + 1) * u / (2 * n))
+                             * np.cos(np.pi * (2 * j + 1) * v / (2 * n)))
+            esperado[u, v] = au * av * suma
+    np.testing.assert_allclose(d.dct(b), esperado, atol=1e-9)

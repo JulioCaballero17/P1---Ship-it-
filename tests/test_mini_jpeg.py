@@ -121,7 +121,7 @@ def test_load_grayscale_desde_bytes():
 
 
 @pytest.mark.parametrize("pares, esperado", [
-    (0, 0), (1, 2), (76594, 153188),    # 76594 = foto.jpeg con q = 50
+    (0, 0), (1, 2), (76519, 153038),    # 76519 = foto.jpeg con q = 50
 ])
 def test_estimate_size_bytes(pares, esperado):
     """Estimación del ex8 del S1: 2 bytes por par RLE."""
@@ -132,11 +132,18 @@ def test_estimate_size_bytes(pares, esperado):
 #   mini jpeg quality 90 -> 98970 rle pairs, psnr 58.95
 #   mini jpeg quality 50 -> 76594 rle pairs, psnr 46.83
 #   mini jpeg quality 10 -> 47986 rle pairs, psnr 36.59
+# Ejercicio 9 de la P1: los PSNR siguen siendo esos, pero los pares RLE
+# cambian un poco (98971, 76519 y 47885). En el S1 dependían del ruido de
+# float de SciPy en los coeficientes que caen justo en x.5; ahora la DCT es
+# de numpy y quantize() quita ese ruido antes de redondear, así que el
+# resultado ya no depende de la librería (con SciPy + ese mismo arreglo
+# salen exactamente estos números). Ver AI_REVIEW.md, P1, R3.
 @pytest.mark.parametrize("q, pares_s1, psnr_s1", [
-    (90, 98970, 58.95), (50, 76594, 46.83), (10, 47986, 36.59),
+    (90, 98971, 58.95), (50, 76519, 46.83), (10, 47885, 36.59),
 ])
 def test_regresion_foto_s1(foto_s1, q, pares_s1, psnr_s1):
-    """Regresión: con s1/foto.jpeg salen los mismos números que en el S1.
+    """Regresión: con s1/foto.jpeg salen los PSNR del S1 y los pares RLE
+    deterministas del ejercicio 9 de la P1 (ver el comentario de arriba).
     Pares exactos; PSNR con tolerancia 0.01 dB (en el S1 se apuntó con 2
     decimales). Hace skip si no está la imagen (fixture foto_s1)."""
     res = compress(load_grayscale(foto_s1), q)

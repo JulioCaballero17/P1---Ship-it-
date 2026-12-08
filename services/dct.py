@@ -1,16 +1,56 @@
 """DCT 2D de bloques 8x8 y cuantización JPEG. Ejercicio 6 del S1.
 
+Ejercicio 9 de la P1: la DCT ya no usa ``scipy.fft.dctn``, se calcula con
+numpy multiplicando por la matriz de la DCT. SciPy pesaba ~113 MB en la
+imagen Docker y solo la usábamos aquí y en el SSIM (ver AI_REVIEW.md, P1,
+sugerencia R3). El resultado es el mismo (DCT-II ortonormal) y lo
+comprueban los tests con el ejemplo de Wikipedia.
+
 Fuentes:
-    - DCT/IDCT tipo II ortonormal de SciPy (``norm="ortho"``):
-      https://docs.scipy.org/doc/scipy/reference/generated/scipy.fft.dctn.html
+    - DCT-II ortonormal y su matriz (es la que usaba SciPy con
+      ``norm="ortho"``):
+      https://en.wikipedia.org/wiki/Discrete_cosine_transform#DCT-II
+      https://docs.scipy.org/doc/scipy/reference/generated/scipy.fft.dct.html
     - Tabla de cuantización de luminancia: ITU-T T.81, anexo K, tabla K.1:
       https://www.w3.org/Graphics/JPEG/itu-t81.pdf
     - Escala por calidad (fórmula del IJG / libjpeg, ``jpeg_quality_scaling``):
       https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/jcparam.c
 """
 
+from functools import lru_cache
+
 import numpy as np
-from scipy.fft import dctn, idctn
+
+
+@lru_cache(maxsize=None)
+def _matriz_dct(n: int) -> np.ndarray:
+    """Matriz C (n x n) de la DCT-II ortonormal.
+
+    Cada fila k es un coseno de frecuencia k muestreado en los n píxeles::
+
+        C[k, i] = a(k) * cos(pi * (2i + 1) * k / (2n))
+        a(0) = sqrt(1/n),  a(k > 0) = sqrt(2/n)
+
+    Con esos a(k) la matriz es ortogonal (C · Cᵀ = I), así que la inversa
+    es la traspuesta. Una DCT 2D separable es "DCT de las columnas y luego
+    de las filas": ``F = C_alto · B · C_anchoᵀ`` y ``B = C_altoᵀ · F ·
+    C_ancho``.
+
+    ``lru_cache`` guarda la matriz: con bloques 8x8 se calcula una vez y se
+    reutiliza en todos los bloques de la imagen.
+
+    Args:
+        n: Tamaño (8 en JPEG).
+
+    Returns:
+        La matriz n x n (float). No se debe modificar (está en caché).
+    """
+    k = np.arange(n).reshape(-1, 1)     # frecuencias (filas)
+    i = np.arange(n).reshape(1, -1)     # posiciones (columnas)
+    c = np.cos(np.pi * (2 * i + 1) * k / (2 * n))
+    a = np.full((n, 1), np.sqrt(2 / n))
+    a[0, 0] = np.sqrt(1 / n)
+    return a * c
 
 
 class DCT:
@@ -47,7 +87,9 @@ class DCT:
         # "b - 128" da la vuelta (52 - 128 = 180 en uint8) y el DC salía
         # +1526 en vez de -415 en el ejemplo de Wikipedia.
         # -128 centra los valores en 0, como hace JPEG.
-        return dctn(np.asarray(b, dtype=float) - 128, norm="ortho")
+        x = np.asarray(b, dtype=float) - 128
+        alto, ancho = x.shape
+        return _matriz_dct(alto) @ x @ _matriz_dct(ancho).T
 
     @staticmethod
     def idct(f: np.ndarray) -> np.ndarray:
@@ -60,7 +102,11 @@ class DCT:
             Bloque reconstruido (float con valores enteros, sin recortar a
             0..255; eso lo hace quien llama, como en el ex8).
         """
-        return np.round(idctn(f, norm="ortho") + 128)
+        f = np.asarray(f, dtype=float)
+        alto, ancho = f.shape
+        # Inversa = traspuesta, porque C es ortogonal.
+        x = _matriz_dct(alto).T @ f @ _matriz_dct(ancho)
+        return np.round(x + 128)
 
     def _tabla_escalada(self, q: float) -> np.ndarray:
         """Tabla de cuantización escalada según la calidad ``q`` (1..100).
@@ -113,7 +159,17 @@ class DCT:
         """
         # np.round redondea "al par" en los empates exactos (x.5); se queda
         # así a propósito (R9 rechazada en AI_REVIEW.md).
-        return np.round(f / self._tabla_escalada(q))
+        #
+        # Ejercicio 9 de la P1: antes de redondear, quitamos el ruido de
+        # float redondeando a 9 decimales. En la foto del S1 hay miles de
+        # coeficientes que, en aritmética exacta, caen JUSTO en x.5 (sobre
+        # todo en bloques planos). Con ruido de 1e-13 salen como x.4999...
+        # o x.5000...1 según la librería que haga la DCT, y se redondean
+        # hacia lados distintos: al cambiar la DCT de SciPy a numpy cambiaba
+        # el número de pares RLE. Así el empate se resuelve siempre igual,
+        # con cualquier implementación. Ver AI_REVIEW.md, P1, R3.
+        cociente = np.round(f / self._tabla_escalada(q), 9)
+        return np.round(cociente)
 
     def dequantize(self, f: np.ndarray, q: float) -> np.ndarray:
         """Deshace la cuantización: multiplica por la tabla escalada.
