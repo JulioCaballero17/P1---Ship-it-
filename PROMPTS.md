@@ -1790,3 +1790,179 @@ de FFmpeg a través del volumen.
 Capturas en `screenshots/p1/ex7_coverage.png` (la tabla de cobertura
 dentro de Docker) y `ex7_ffmpeg_logs.png` (los trabajos de los tests en
 los logs del contenedor de FFmpeg).
+
+## Ejercicio 8 – README + arquitectura
+
+Herramienta: Claude (Opus 5.5) en la app de Claude, con acceso a la carpeta
+del repo, en mi rama `Carrascal`.
+
+### Prompt
+
+Mi mensaje fue *"vamos ya con el 8"*. Igual que en el ex7, la IA dejó por
+escrito el encargo que iba a seguir (no es un mensaje mío, pero es lo que
+guió el ejercicio):
+
+~~~~markdown
+# P1 "Ship it! JPEG as a Service" – Ejercicio 8: README + arquitectura
+
+## Enunciado
+
+> README + architecture. Ask the AI to generate a Mermaid architecture diagram from your code. Check it: does it match what you really built? Fix it if not. README: what it does, how to run it, curl examples for each endpoint. Deliver: README that a mate could follow from scratch
+
+## Qué hacer
+
+1. Generar el diagrama Mermaid leyendo el código (app/, services/,
+   Dockerfiles, docker-compose.yml, worker.sh), sin repasarlo: es la
+   versión "de la IA" que luego hay que comprobar.
+2. Comprobarlo contra el código de verdad, no a ojo: sacar los imports
+   reales de app/ y services/ con un script (ast) y comparar flecha a
+   flecha; y para la parte de Docker, revisar qué viaja de verdad por el
+   volumen (ffmpeg_runner.py y worker.sh). Apuntar cada fallo.
+3. Corregirlo, en un commit aparte del diagrama original, para que se vea
+   el antes y el después.
+4. README nuevo (el actual solo tiene un título): qué hace, tabla de
+   endpoints, el diagrama, cómo arrancarlo desde cero con Docker, un curl
+   de cada endpoint con su respuesta real, tests, uso sin Docker,
+   variables de entorno, estructura del repo y problemas típicos.
+5. Ejecutar todos los comandos del README tal cual están escritos y poner
+   las respuestas que salen de verdad.
+6. La prueba final la hago yo: clonar en una carpeta vacía en Windows y
+   seguir solo el README.
+
+Commits pequeños en inglés, sin push. Español, tono cercano.
+~~~~
+
+### Prompts de seguimiento
+
+1. Hice la prueba de seguir el README desde cero y le pasé las salidas de
+   la terminal ("rarillo, ¿no?" cuando fallaron los tests).
+2. Le pasé las salidas después del arreglo.
+
+### Qué hizo la IA
+
+- Generó el diagrama Mermaid (v1, abajo) y lo comprobó contra los imports
+  reales sacados con `ast`. Tenía 5 fallos; los corrigió en un commit
+  aparte.
+- Escribió el README nuevo y ejecutó cada ejemplo tal cual contra la API.
+- Cuando la prueba desde cero falló, encontró la causa (CRLF en
+  `worker.sh`) y la arregló con `.gitattributes`; añadió la versión de
+  PowerShell en una línea de cada ejemplo.
+
+### El diagrama que generó la IA y lo que estaba mal
+
+Versión de la IA
+([commit 5df9023](https://github.com/JulioCaballero17/P1---Ship-it-/commit/5df9023bc1c231149948b1ed1c17170e71c7b434)):
+
+```mermaid
+flowchart LR
+    cliente["Cliente<br/>curl · navegador · /docs"] -->|"HTTP :8000"| main
+
+    subgraph api["Contenedor api (FastAPI, UID 1000)"]
+        main["app/main.py<br/>GET /health"] --> rcolor["routers/color.py<br/>POST /color/rgb-to-yuv"]
+        main --> rimage["routers/image.py<br/>POST /image/resize · /image/chroma"]
+        main --> rjpeg["routers/jpeg.py<br/>POST /jpeg/encode"]
+        main --> rbattle["routers/battle.py<br/>POST /battle"]
+
+        rcolor --> scolor["services/color.py"]
+        rimage --> sresize["services/resize.py"]
+        rimage --> schroma["services/chroma.py"]
+        rjpeg --> smini["services/mini_jpeg.py"]
+        smini --> sdct["services/dct.py"]
+        smini --> szig["services/zigzag.py"]
+        smini --> srle["services/rle.py"]
+        smini --> smetrics["services/metrics.py"]
+        rbattle --> sbattle["services/battle.py<br/>Pillow: JPEG + JPEG 2000"]
+        sbattle --> smetrics
+        sresize --> runner["services/ffmpeg_runner.py"]
+        schroma --> runner
+    end
+
+    runner -->|"escribe id.job"| vol[("volumen shared-data<br/>/data/jobs")]
+    vol -->|"lee id.job"| worker
+
+    subgraph ff["Contenedor ffmpeg (UID 1000)"]
+        worker["worker.sh"] --> ffmpeg["ffmpeg"]
+    end
+
+    worker -->|"escribe id.done / id.err"| vol
+```
+
+Comparado con el código (imports reales con `ast` + lectura de
+`ffmpeg_runner.py` y `worker.sh`):
+
+| # | Fallo del diagrama de la IA | Qué hay en el código |
+|---|---|---|
+| 1 | Falta `routers/image.py → ffmpeg_runner.py` | El router importa `ffmpeg_work_dir()`, que crea la carpeta de cada petición en el volumen |
+| 2 | Falta `routers/battle.py → mini_jpeg.py` | `/battle` usa `load_grayscale` del mini-JPEG para leer la imagen en gris |
+| 3 | Por el volumen solo viajan los `.job` (`/data/jobs`) | La imagen va por `/data/work/req-…/`: la API la guarda ahí y ffmpeg lee la entrada y escribe `salida.png` en esa carpeta. El `.job` solo lleva los argumentos |
+| 4 | No hay vuelta hacia la API | La API espera el `.done` / `.err` y después lee `salida.png` |
+| 5 | No sale el modo `local` | Sin compose, `ffmpeg_runner` llama a ffmpeg con `subprocess` |
+
+Lo que estaba bien: los 6 endpoints, la cadena del mini-JPEG
+(dct → zigzag → rle → metrics), que la batalla usa Pillow y no ffmpeg, y
+que el contenedor de FFmpeg no tiene puertos. Corregido en el
+[commit 0079de2](https://github.com/JulioCaballero17/P1---Ship-it-/commit/0079de2a77eabe121d9e190f2b6b1735b7f7b07a)
+(el diagrama bueno es el del README).
+
+### Qué tuve que arreglar a mano
+
+En el código de la API, nada. Pero la prueba de seguir el README desde
+cero sirvió de mucho. Cloné el repo en una carpeta vacía en Windows,
+levanté los contenedores siguiendo los pasos y fui probando los ejemplos.
+/health, color, jpeg/encode y battle salieron perfectos, pero resize y
+chroma tardaban 30 segundos y en vez de la imagen devolvían un error. Al
+lanzar los tests fallaron justo los 7 que pasan por el contenedor de
+FFmpeg, y tardaron tres minutos y medio.
+
+La causa: al clonar, el git de Windows convierte los saltos de línea al
+formato de Windows (CRLF), y el worker.sh se rompe porque la primera línea
+pasa a ser "#!/bin/sh" con un retorno de carro pegado. Linux busca un
+programa que se llama así, no lo encuentra y el worker ni arranca. En
+nuestra carpeta de siempre no pasaba porque se clonó sin esa conversión,
+así que nunca lo habríamos visto. Lo arreglamos con un .gitattributes que
+obliga a que los .sh vayan siempre con saltos de línea de Linux
+([commit b4efb6c](https://github.com/JulioCaballero17/P1---Ship-it-/commit/b4efb6ca5a5c2ea8b3d448161d3a2f0675a6fec9)).
+Volví a clonar desde cero y ya pasaba todo: 284 tests en 7 segundos.
+
+Lo otro fue que los ejemplos del README estaban partidos en varias líneas
+con una barra al final, y eso en PowerShell no funciona: los tuve que
+pegar en una sola línea. Ahora cada ejemplo tiene también su versión de
+PowerShell.
+
+### Cómo lo he verificado
+
+```text
+# Imports reales de app/ y services/ (ast), comparados flecha a flecha
+# con el diagrama -> los 5 fallos de la tabla.
+
+# El diagrama corregido se renderiza bien (mermaid-cli).
+
+# Cada ejemplo del README ejecutado tal cual contra la API:
+GET  /health                 -> {"status":"ok"}
+POST /color/rgb-to-yuv       -> {"y":76.24499999999999,"u":84.97232,"v":255.5}
+POST /image/resize factor=4  -> PNG 284x290
+POST /image/chroma 4:2:0     -> PNG 1138x1161
+POST /jpeg/encode q=50       -> 76594 pares RLE, 153188 B, 46.83 dB
+POST /battle 30000           -> jpeg q=27 42.95 dB / jpeg2000 49.58 dB
+POST /image/resize factor=1  -> 422
+
+# Clon simulando Windows (core.autocrlf=true) con el .gitattributes:
+ffmpeg/worker.sh: POSIX shell script ... (LF)
+```
+
+En mi PC con Windows, siguiendo el README en un clon nuevo:
+
+```text
+1ª vez (sin .gitattributes):
+  resize / chroma -> 30 s y 98 bytes (el JSON del error 500)
+  docker compose run --rm api pytest -> 7 failed, 277 passed, 19 skipped (3 min 33 s)
+  worker.sh del clon: "#!/bin/sh\r\n" (CRLF)
+
+2ª vez (con .gitattributes):
+  worker.sh: "#!/bin/sh\n" (LF)
+  docker compose run --rm api pytest -> 284 passed, 19 skipped in 7.21s
+  Total coverage: 99.66%
+```
+
+Captura de los tests en el clon desde cero en
+`screenshots/p1/ex8_clon_desde_cero_tests.png`.
