@@ -1,0 +1,22 @@
+# Dependencias para EJECUTAR LOS TESTS (ejercicio 7). Las instala también el
+# Dockerfile de la API, porque el enunciado pide poder lanzar los tests
+# dentro del contenedor con "docker compose run api pytest".
+#
+# "-r requirements.txt" incluye primero las de runtime (los tests importan
+# app/ y services/). requirements-dev.txt incluye este archivo + el linter.
+# Formato: https://pip.pypa.io/en/stable/reference/requirements-file-format/
+-r requirements.txt
+
+# Framework de tests: python -m pytest -v
+# https://docs.pytest.org/
+pytest==9.2.0
+
+# Plugin de cobertura para pytest (--cov). Usa por dentro "coverage".
+# https://pytest-cov.readthedocs.io/
+pytest-cov==7.1.0
+
+# Cliente HTTP que usa el TestClient de FastAPI/Starlette por dentro para
+# hacer las peticiones a la app. Starlette avisa de que con el "httpx" de
+# siempre está obsoleto y recomienda "httpx2" (misma API).
+# https://fastapi.tiangolo.com/tutorial/testing/
+httpx2==2.18.1
