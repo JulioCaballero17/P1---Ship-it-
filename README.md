@@ -28,34 +28,44 @@ La documentación interactiva (Swagger) está en **http://localhost:8000/docs**:
 flowchart LR
     cliente["Cliente<br/>curl · navegador · /docs"] -->|"HTTP :8000"| main
 
-    subgraph api["Contenedor api (FastAPI, UID 1000)"]
+    subgraph api["Contenedor api · FastAPI · UID 1000"]
         main["app/main.py<br/>GET /health"] --> rcolor["routers/color.py<br/>POST /color/rgb-to-yuv"]
-        main --> rimage["routers/image.py<br/>POST /image/resize · /image/chroma"]
+        main --> rimage["routers/image.py<br/>POST /image/resize<br/>POST /image/chroma"]
         main --> rjpeg["routers/jpeg.py<br/>POST /jpeg/encode"]
         main --> rbattle["routers/battle.py<br/>POST /battle"]
 
         rcolor --> scolor["services/color.py"]
-        rimage --> sresize["services/resize.py"]
-        rimage --> schroma["services/chroma.py"]
         rjpeg --> smini["services/mini_jpeg.py"]
+        rbattle --> smini
+        rbattle --> sbattle["services/battle.py<br/>Pillow: JPEG + JPEG 2000"]
         smini --> sdct["services/dct.py"]
         smini --> szig["services/zigzag.py"]
         smini --> srle["services/rle.py"]
-        smini --> smetrics["services/metrics.py"]
-        rbattle --> sbattle["services/battle.py<br/>Pillow: JPEG + JPEG 2000"]
+        smini --> smetrics["services/metrics.py<br/>PSNR · SSIM"]
         sbattle --> smetrics
-        sresize --> runner["services/ffmpeg_runner.py"]
-        schroma --> runner
+
+        rimage --> sresize["services/resize.py"]
+        rimage --> schroma["services/chroma.py"]
+        rimage -->|"ffmpeg_work_dir()"| runner["services/ffmpeg_runner.py"]
+        sresize -->|"run_ffmpeg()"| runner
+        schroma -->|"run_ffmpeg()"| runner
     end
 
-    runner -->|"escribe id.job"| vol[("volumen shared-data<br/>/data/jobs")]
-    vol -->|"lee id.job"| worker
+    subgraph vol["Volumen shared-data, montado en /data en los dos"]
+        work[("/data/work/req-…/<br/>entrada · salida.png")]
+        jobs[("/data/jobs/<br/>id.job → id.done / id.err")]
+    end
 
-    subgraph ff["Contenedor ffmpeg (UID 1000)"]
+    runner -->|"1 · guarda la imagen"| work
+    runner -->|"2 · deja id.job<br/>(argumentos de ffmpeg)"| jobs
+    jobs -->|"3 · lo recoge (cada 0,5 s)"| worker
+    work <-->|"4 · lee la entrada<br/>y escribe salida.png"| ffmpeg
+    worker -->|"5 · deja id.done o id.err"| jobs
+    jobs -.->|"6 · la API lo ve y lee salida.png"| runner
+
+    subgraph ff["Contenedor ffmpeg · sin puertos · UID 1000"]
         worker["worker.sh"] --> ffmpeg["ffmpeg"]
     end
-
-    worker -->|"escribe id.done / id.err"| vol
 ```
 
 Cómo funciona una petición de `/image/resize` o `/image/chroma` dentro de Docker:
