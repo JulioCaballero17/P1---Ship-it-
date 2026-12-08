@@ -7,6 +7,7 @@ endpoints:
 - ``/color/...`` -> ``app/routers/color.py``
 - ``/image/...`` -> ``app/routers/image.py``
 - ``/jpeg/...``  -> ``app/routers/jpeg.py``
+- ``/battle``    -> ``app/routers/battle.py`` (ejercicio 6)
 
 Para arrancarla en local (desde la raíz del repo)::
 
@@ -23,7 +24,7 @@ Fuentes:
 
 from fastapi import FastAPI
 
-from app.routers import color, image, jpeg
+from app.routers import battle, color, image, jpeg
 
 # Instancia principal de la aplicación. uvicorn busca esta variable
 # cuando le decimos "app.main:app" (paquete app -> módulo main -> variable
@@ -63,3 +64,4 @@ def health() -> dict[str, str]:
 app.include_router(color.router)
 app.include_router(image.router)
 app.include_router(jpeg.router)
+app.include_router(battle.router)
