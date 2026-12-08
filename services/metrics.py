@@ -15,8 +15,11 @@ Fuentes:
       Structural Similarity", IEEE Trans. Image Processing, 13(4), 2004.
       https://www.cns.nyu.edu/pub/eero/wang03-reprint.pdf
     - https://en.wikipedia.org/wiki/Structural_similarity_index_measure
-    - ``scipy.ndimage.gaussian_filter``:
+    - Filtro gaussiano separable (lo que hace ``scipy.ndimage.
+      gaussian_filter``, que usábamos antes del ejercicio 9):
       https://docs.scipy.org/doc/scipy/reference/generated/scipy.ndimage.gaussian_filter.html
+    - Relleno "reflect" de SciPy = ``mode="symmetric"`` de ``np.pad``:
+      https://numpy.org/doc/stable/reference/generated/numpy.pad.html
     - Implementación de referencia con la que se compara en los tests
       (``skimage.metrics.structural_similarity``):
       https://scikit-image.org/docs/stable/api/skimage.metrics.html#skimage.metrics.structural_similarity
@@ -25,7 +28,6 @@ Fuentes:
 import math
 
 import numpy as np
-from scipy.ndimage import gaussian_filter
 
 
 def mse(original: np.ndarray, reconstruida: np.ndarray) -> float:
@@ -85,6 +87,42 @@ SSIM_RADIO = int(SSIM_TRUNCATE * SSIM_SIGMA + 0.5)   # = 5
 SSIM_VENTANA = 2 * SSIM_RADIO + 1                    # = 11
 
 
+def _filtro_gaussiano(x: np.ndarray) -> np.ndarray:
+    """Filtro gaussiano 2D (sigma 1.5, ventana 11x11) con numpy.
+
+    Ejercicio 9: antes era ``scipy.ndimage.gaussian_filter``; se ha quitado
+    SciPy de la imagen (~113 MB, AI_REVIEW.md, P1, R3). Hace lo mismo:
+
+    1. Pesos 1D: ``exp(-x² / (2σ²))`` para x = -5..5, normalizados para
+       que sumen 1.
+    2. La gaussiana 2D es separable: filtrar las columnas y luego las filas
+       con esos pesos da lo mismo que la ventana 11x11 entera, y son 22
+       multiplicaciones por píxel en vez de 121.
+    3. En los bordes se rellena "en espejo" (``np.pad`` con
+       ``mode="symmetric"``: ...c b a | a b c...), que es el
+       ``mode="reflect"`` de SciPy.
+
+    Args:
+        x: Imagen 2D en float.
+
+    Returns:
+        La imagen filtrada, del mismo tamaño.
+    """
+    r = SSIM_RADIO
+    posiciones = np.arange(-r, r + 1)
+    pesos = np.exp(-0.5 * (posiciones / SSIM_SIGMA) ** 2)
+    pesos = pesos / pesos.sum()
+    alto, ancho = x.shape
+
+    # Columnas (eje 0): sumamos 11 copias desplazadas de la imagen
+    # rellenada, cada una por su peso.
+    p = np.pad(x, ((r, r), (0, 0)), mode="symmetric")
+    x = sum(w * p[k:k + alto, :] for k, w in enumerate(pesos))
+    # Filas (eje 1): lo mismo en horizontal.
+    p = np.pad(x, ((0, 0), (r, r)), mode="symmetric")
+    return sum(w * p[:, k:k + ancho] for k, w in enumerate(pesos))
+
+
 def ssim(original: np.ndarray, reconstruida: np.ndarray) -> float:
     """SSIM (Structural Similarity) entre dos imágenes en gris de 8 bits.
 
@@ -106,7 +144,7 @@ def ssim(original: np.ndarray, reconstruida: np.ndarray) -> float:
     para poder comparar en los tests):
 
     - Las medias locales se calculan filtrando con una gaussiana
-      (``gaussian_filter``), y las varianzas como ``E[x²] - E[x]²``
+      (``_filtro_gaussiano``), y las varianzas como ``E[x²] - E[x]²``
       (covarianza "de población", dividiendo entre N, como el paper).
     - En los bordes la gaussiana tiene que inventarse píxeles de fuera
       (``mode="reflect"``), así que esos 5 píxeles de cada lado no se
@@ -137,8 +175,7 @@ def ssim(original: np.ndarray, reconstruida: np.ndarray) -> float:
 
     def media_local(x: np.ndarray) -> np.ndarray:
         # Media ponderada con la gaussiana alrededor de cada píxel.
-        return gaussian_filter(x, sigma=SSIM_SIGMA, truncate=SSIM_TRUNCATE,
-                               mode="reflect")
+        return _filtro_gaussiano(x)
 
     mu_a = media_local(a)
     mu_b = media_local(b)

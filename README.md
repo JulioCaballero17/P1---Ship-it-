@@ -199,7 +199,7 @@ En PowerShell (en una sola línea):
 curl.exe -X POST http://localhost:8000/jpeg/encode -F "file=@s1/foto.jpeg" -F "q=50"
 ```
 ```json
-{"quality":50,"width":1136,"height":1160,"rle_pairs":76594,"estimated_size_bytes":153188,"psnr_db":46.83…}
+{"quality":50,"width":1136,"height":1160,"rle_pairs":76519,"estimated_size_bytes":153038,"psnr_db":46.83…}
 ```
 
 Ojo: el mini-JPEG no genera un archivo de verdad (no tiene Huffman ni cabeceras). `estimated_size_bytes` es solo una estimación (pares RLE x 2 bytes) y la imagen se recorta a múltiplo de 8.

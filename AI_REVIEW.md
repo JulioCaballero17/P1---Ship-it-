@@ -155,3 +155,168 @@ In general, the rule we followed: if a test fails and its expected value comes f
 - The AI found two real bugs we had not seen (R2: `resize` hidden inside a class by indentation; R7: `uint8` overflow in the DCT) and one wrong explanation in our report (ex2, R20).
 - Not every "improvement" is worth it: we rejected suggestions that would hide what the exercise wants us to observe (R5, R8b), that only matter in production code (R9, R12), or that would break the API the exercises use (R18, R19b).
 - Tests built on external references are worth more than tests that copy our output: T12 (standard zigzag) and T21 (Wikipedia worked example) confirm that our zigzag and DCT + quantization match JPEG, which we could not prove by just "looking at the printed matrix".
+
+
+---
+---
+
+# AI_REVIEW — P1, ejercicio 9: revisión de la infraestructura con IA
+
+Todo lo de arriba es la revisión del código del **S1** (ejercicio 10 del
+seminario). Esta sección es la de la **P1**: le dimos a una IA los
+Dockerfiles y el docker-compose y le pedimos una revisión. Aquí está cada
+sugerencia, si la aceptamos o no y por qué, y el tamaño de las imágenes
+antes y después.
+
+**Herramienta:** Claude (Opus 5.5) en la app de Claude, con acceso a la
+carpeta del repo, en la rama `Carrascal`.
+**Revisado:** `Dockerfile` (API), `ffmpeg/Dockerfile`, `docker-compose.yml`,
+`.dockerignore`, `requirements*.txt` y `ffmpeg/worker.sh`.
+
+## 1. Prompts
+
+Mis mensajes fueron *"seguimos"* (empezar el ejercicio 9), *"vale, me
+parece guay"* (aceptar las decisiones propuestas) y *"a"* (elegir la
+opción A en la duda de R3, ver abajo). El encargo que siguió la IA, con la
+misma estructura que en los ejercicios anteriores:
+
+```text
+Ejercicio 9 de la P1: AI review de la infraestructura.
+
+Enunciado: Give your Dockerfiles and compose file to an AI and ask for a
+review: image size, running as root, layer caching, secrets… Measure your
+image size before and after (docker images). AI_REVIEW.md: suggestion ->
+accepted / rejected -> why. Rejecting a bad suggestion with a good reason
+scores more than accepting everything.
+
+1. ANTES de cambiar nada, medir: docker image ls de practice1-api y
+   practice1-ffmpeg, y docker history de las dos para ver qué capa pesa.
+2. Revisar Dockerfile, ffmpeg/Dockerfile, docker-compose.yml y
+   .dockerignore: tamaño de imagen, usuario root, caché de capas,
+   secretos, seguridad del contenedor, reproducibilidad. Basar las
+   sugerencias de tamaño en lo que pesa de verdad (qué hay dentro de la
+   capa de pip install).
+3. Para cada sugerencia: ID, qué propone, y una decisión propuesta
+   (aceptar / rechazar / parcial / aplazar) con un motivo CONCRETO de este
+   proyecto. Ojo con lo que choca con ejercicios anteriores: el ex7 pide
+   "docker compose run api pytest" sobre la imagen de la API.
+4. Enseñarme la tabla y no tocar nada hasta que yo decida.
+5. Aplicar las aceptadas, una por commit. Lo que pueda cambiar resultados
+   se valida con los tests; si algo no pasa, se revierte y se apunta como
+   rechazado con el motivo medido.
+6. Después medir otra vez y lanzar los tests dentro de Docker.
+```
+
+## 2. Tamaño de las imágenes
+
+Medido con `docker image ls` en mi PC con Windows (Docker Desktop). "Disk
+usage" es lo que ocupa la imagen descomprimida en disco; "content size",
+lo que se descarga (comprimido).
+
+| Imagen | Antes (disk / content) | Después (disk / content) | Diferencia (disk) |
+|---|---|---|---|
+| `practice1-api` | 548 MB / 131 MB | **359 MB / 86.3 MB** | **−189 MB (−34 %)** |
+| `practice1-ffmpeg` | 759 MB / 203 MB | **201 MB / 55.7 MB** | **−558 MB (−73 %)** |
+| **Total** | **1307 MB** | **560 MB** | **−747 MB (−57 %)** |
+
+De dónde venía el peso (`docker history`, antes):
+
+- API: la capa `pip install` ocupaba **284 MB**. Dentro, **scipy + sus
+  librerías ~113 MB** (y solo la usábamos para dos funciones), numpy +
+  libs ~57 MB, y las carpetas `tests/` que traen numpy, scipy y pywt, 51 MB.
+- FFmpeg: `apt-get install ffmpeg` en Debian, **471 MB**. Después, con
+  `apk add ffmpeg` en Alpine, **136 MB**.
+
+Capturas: `screenshots/p1/ex9_antes.png` y `screenshots/p1/ex9_despues.png`.
+
+## 3. Sugerencias: decisión
+
+| ID | Sugerencia de la IA | Decisión | Por qué |
+|---|---|---|---|
+| R1 | **Multi-stage** para sacar pytest y los tests de la imagen final | ❌ Rechazada | El ejercicio 7 pide `docker compose run api pytest` **sobre esa imagen**, y el bonus premia la imagen más pequeña *que pase todos los tests*. Además pytest + coverage + httpx2 son ~15 MB, poco al lado de los 113 MB de scipy. Sería romper un entregable por casi nada. |
+| R2 | API sobre **`python:3.13-alpine`** | ❌ Rechazada | El peso de la API está en los paquetes (284 MB), no en la base (~90 MB). Con Alpine, numpy y scipy usan otras wheels (musl) o hay que compilarlas: más riesgo de que cambien resultados o falle el build, por poco ahorro. |
+| R3 | **Quitar scipy**: DCT 8x8 y filtro gaussiano del SSIM con numpy | ✅ Aceptada (con un descubrimiento, ver 4) | La mayor mejora de la API. La DCT 8x8 es `C · B · Cᵀ` con la matriz de la DCT (la teoría de clase) y el filtro gaussiano son unas líneas de numpy. Coinciden con scipy en 1e-13 y los tests de referencia siguen pasando (DCT contra el ejemplo de Wikipedia y la definición con bucles, SSIM contra scikit-image). |
+| R4 | Borrar las carpetas `tests/` de numpy/scipy/pywt tras el `pip install` | ❌ Rechazada | Es tocar a mano dentro de paquetes de terceros: si una versión nueva importa algo de ahí, falla cuando la API ya está en marcha, no al construir. Un apaño frágil por ~23 MB (sin scipy). |
+| R5 | No correr como **root** | ✔ Ya estaba | Las dos imágenes corren como 1000:1000 desde el ex5. Sin cambios. |
+| R6 | **Caché de capas**: `RUN --mount=type=cache` para pip | ❌ Rechazada | El orden de capas ya es el correcto (requirements antes que el código, así cambiar código no reinstala nada). Los requirements casi no cambian y usamos `--no-cache-dir`: no aporta nada. |
+| R7 | **Secretos**: mover las `FFMPEG_*` a un `.env` | ❌ Rechazada | No son secretos, son configuración, y están documentadas en el README. No hay contraseñas, tokens ni claves en ningún archivo. Esconderlas en un `.env` solo haría el compose más difícil de leer. |
+| R8 | Compose: **`read_only: true`** + `tmpfs: /tmp`, **`cap_drop: [ALL]`** y **`no-new-privileges`** | ✅ Aceptada | Seguridad casi gratis: ningún contenedor necesita escribir fuera de `/data` y `/tmp` ni ninguna capability. Si alguien rompe la API (ex10), no puede modificar el código ni ganar permisos. Comprobado: los tests pasan dentro de Docker con todo esto activado. |
+| R9 | **Healthcheck** de la API (`/health`) | ✅ Aceptada | `docker compose ps` enseña *(healthy)*. Se hace con Python (`urllib`), porque la imagen no tiene curl y no vale la pena meterlo solo para esto. |
+| R10 | **Límites de memoria y CPU** | ⏸ Aplazada al ex10 | Sirve contra archivos enormes y ráfagas de peticiones, que es justo lo que atacaremos en el ex10, donde se podrá medir qué límite tiene sentido. |
+| R11 | **Fijar la base**: por digest (`@sha256`) o por versión de Debian | ⚠️ Parcial | Versión de Debian: sí. Al medir vimos que `python:3.13-slim` **ya había pasado de bookworm a trixie** sin que tocáramos nada; ahora es `python:3.13-slim-trixie`. Digest: no, congelaría la imagen y dejaríamos de recibir parches de seguridad. |
+| R12 | FFmpeg: descargar un **binario estático** de una web | ❌ Rechazada | Meteríamos en la imagen un binario de una web que no es la oficial, sin poder verificarlo (riesgo de cadena de suministro). |
+| R13 | FFmpeg sobre **Alpine** (`apk add ffmpeg`) | ✅ Aceptada (tras probarla) | La propusimos "a prueba": Alpine trae ffmpeg 8.1 en vez del 5.1 de Debian y podía cambiar los píxeles. Los tests de chroma (4:4:4 casi idéntico, 4:2:0 pierde color de verdad) y de resize pasan con el worker real, y `docker run --rm practice1-ffmpeg -version` (entregable del ex2) sigue funcionando. −558 MB. |
+
+Resumen: **4 aceptadas** (R3, R8, R9, R13), **1 parcial** (R11), **6
+rechazadas** (R1, R2, R4, R6, R7, R12), 1 aplazada (R10) y 1 que ya
+cumplíamos (R5).
+
+## 4. Lo que destapó R3: los números del S1 dependían del ruido del float
+
+Al quitar scipy, los PSNR del test de regresión del S1 salían iguales
+(58.95, 46.83 y 36.59 dB), pero **el número de pares RLE cambiaba un
+poco** (con q=50, 76597 en vez de 76594; con q=10, 47943 en vez de 47986).
+
+Lo investigamos y todas las diferencias eran **empates exactos**:
+coeficientes que, en aritmética exacta, caen justo en x.5 pasos de la
+tabla de cuantización (en la foto del S1 hay miles, sobre todo en bloques
+planos). Scipy y numpy los calculan con un ruido de ~1e-13 en direcciones
+distintas (…4999 o …5000001) y `np.round` los manda a lados distintos. O
+sea, los números del S1 dependían de hacia dónde caía el ruido en scipy.
+
+Me dio a elegir entre tres opciones y elegí la **A**: aceptar R3 y hacer
+el redondeo determinista (quitar el ruido redondeando a 9 decimales antes
+de `np.round`). Con eso, numpy y scipy dan **exactamente lo mismo**
+(98971, 76519 y 47885 pares, mismos PSNR), así que el resultado ya no
+depende de la librería. Actualizamos el test de regresión, el ejemplo del
+README y los ejemplos de `/docs`, y añadimos dos tests: uno de que un
+empate x.5 se redondea igual con ruido por arriba o por abajo, y otro que
+compara nuestra DCT con la definición calculada con bucles.
+
+Las otras opciones eran B (aceptar R3 sin tocar el redondeo: los números
+dependerían ahora del ruido de numpy, igual de frágil) y C (rechazar R3 y
+seguir con scipy para no tocar los números del S1, pero sin bajar de
+tamaño).
+
+## 5. Verificación
+
+En el entorno de la IA:
+
+```text
+venv sin scipy (solo requirements-test.txt):
+  306 passed, 1 skipped (el de scikit-image), cobertura 99.67 %
+  "scipy" in sys.modules -> False
+venv con scipy y scikit-image:
+  307 passed
+max |DCT numpy - scipy|      = 4.6e-13
+max |gauss numpy - scipy|    = 8.5e-14
+docker compose config -q     -> válido
+worker.sh con dash (sh POSIX estricto) + tests de imagen en modo volume
+  -> 22 passed, 8 trabajos "código=0", se para con SIGTERM
+```
+
+En mi PC con Windows, después de los cambios:
+
+```text
+docker image ls        api 359 MB, ffmpeg 201 MB (antes 548 y 759)
+docker compose ps      practice1-api-1  Up 2 minutes (healthy)
+docker compose run --rm api pytest -q
+                       288 passed, 19 skipped in 6.83s, cobertura 99.67 %
+docker run --rm practice1-ffmpeg -version
+                       ffmpeg version 8.1.4 ... built with gcc 15.2.0 (Alpine 15.2.0)
+docker compose logs ffmpeg
+                       worker arrancado en Alpine, 8 trabajos "termina código=0"
+```
+
+Captura de los tests y del ffmpeg de Alpine: `screenshots/p1/ex9_tests_alpine.png`.
+
+## 6. Conclusiones
+
+- **Medir antes de optimizar.** El `docker history` dejó claro dónde
+  estaba el peso (la capa de pip y la de apt); sin eso habríamos aceptado
+  R2 (Alpine para la API) pensando que era lo importante, y no lo era.
+- **Las mejores rechazadas chocaban con otros entregables** (R1 con el
+  ex7 y el bonus) o eran apaños frágiles (R4) o inseguros (R12).
+- **Una sugerencia de "infraestructura" destapó un fallo de los tests**:
+  el test de regresión del S1 dependía del ruido del float de scipy. Ahora
+  el mini-JPEG da lo mismo con cualquier librería.

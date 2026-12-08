@@ -24,7 +24,13 @@
 # Imagen base oficial de Python, versión concreta (nunca "latest") y
 # variante "slim" (Debian reducido: pesa mucho menos que la completa).
 # 3.13 es la misma versión con la que se ha probado la API en local.
-FROM python:3.13-slim
+# Ejercicio 9 (AI_REVIEW.md, P1, R11): fijamos también la versión de
+# Debian ("trixie", Debian 13). "3.13-slim" a secas cambió por debajo de
+# bookworm a trixie sin que tocáramos nada; así no vuelve a pasar sin
+# avisar, y seguimos recibiendo los parches de seguridad de trixie (por
+# eso NO fijamos el digest @sha256, que congelaría la imagen para siempre).
+# https://hub.docker.com/_/python
+FROM python:3.13-slim-trixie
 
 # Variables de entorno de Python:
 #   PYTHONDONTWRITEBYTECODE=1 -> no genera archivos .pyc dentro del contenedor.

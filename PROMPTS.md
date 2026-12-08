@@ -1966,3 +1966,58 @@ En mi PC con Windows, siguiendo el README en un clon nuevo:
 
 Captura de los tests en el clon desde cero en
 `screenshots/p1/ex8_clon_desde_cero_tests.png`.
+
+## Ejercicio 9 – AI review de la infraestructura
+
+Herramienta: Claude (Opus 5.5) en la app de Claude, con acceso a la carpeta
+del repo, en mi rama `Carrascal`.
+
+El entregable de este ejercicio es **[AI_REVIEW.md](AI_REVIEW.md)** (la
+sección "P1, ejercicio 9", debajo de la revisión del S1). Ahí están el
+prompt completo, la tabla de sugerencias (aceptada / rechazada / por qué),
+los tamaños antes y después y la verificación. Aquí solo el resumen, para
+que PROMPTS.md tenga todos los ejercicios.
+
+### Prompt
+
+Mis mensajes: *"seguimos"*, *"vale, me parece guay"* (aceptar la tabla de
+decisiones que me propuso) y *"a"* (elegir la opción A en la duda de R3).
+El encargo que siguió la IA está copiado entero en AI_REVIEW.md,
+sección 1.
+
+### Qué hizo la IA
+
+- Pidió medir antes de tocar nada (`docker image ls` + `docker history`) y
+  miró qué había dentro de la capa de `pip install` de la API.
+- Revisó los Dockerfiles y el compose y propuso 13 sugerencias con una
+  decisión y un motivo para cada una; no cambió nada hasta que las acepté.
+- Aplicó las aceptadas, una por commit: quitar scipy (DCT y filtro
+  gaussiano con numpy), FFmpeg sobre Alpine, `python:3.13-slim-trixie`, y
+  en el compose `read_only`, `tmpfs`, `cap_drop`, `no-new-privileges` y
+  el healthcheck de la API.
+- Al quitar scipy encontró que los números del test de regresión del S1
+  dependían del ruido del float en los empates x.5, y me dio tres
+  opciones (elegí la A: redondeo determinista).
+
+### Qué tuve que arreglar a mano
+
+Nada en el código. Medí las imágenes antes y después en mi PC y lancé los
+tests dentro de Docker con la imagen nueva de FFmpeg (Alpine trae ffmpeg
+8.1 en vez del 5.1 de Debian, y podía cambiar los resultados de chroma),
+y pasaron todos a la primera. Lo que sí tuve que decidir yo fue qué hacer
+con los números del S1 cuando cambiaron al quitar scipy: preferí que el
+resultado no dependiera de la librería antes que conservar unos números
+que, en parte, eran ruido.
+
+### Cómo lo he verificado
+
+```text
+antes:   practice1-api 548 MB, practice1-ffmpeg 759 MB
+después: practice1-api 359 MB, practice1-ffmpeg 201 MB   (−57 % en total)
+docker compose ps                     -> api (healthy)
+docker compose run --rm api pytest -q -> 288 passed, 19 skipped, 99.67 %
+docker run --rm practice1-ffmpeg -version -> ffmpeg 8.1.4 (Alpine)
+```
+
+Capturas en `screenshots/p1/ex9_antes.png`, `ex9_despues.png` y
+`ex9_tests_alpine.png`.

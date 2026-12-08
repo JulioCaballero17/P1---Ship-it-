@@ -103,7 +103,7 @@ class JpegEncodeOut(BaseModel):
                                     "múltiplo de 8.", examples=[1160])
     rle_pairs: int = Field(description="Número total de pares RLE "
                                        "(valor, veces) de todos los bloques "
-                                       "8x8.", examples=[76594])
+                                       "8x8.", examples=[76519])
     estimated_size_bytes: int = Field(
         description=(
             "Tamaño ESTIMADO = rle_pairs x 2 bytes (cada par son 2 números "
@@ -112,7 +112,7 @@ class JpegEncodeOut(BaseModel):
             "Huffman, ni cabeceras, ni bytes reales; es solo un orden de "
             "magnitud para comparar calidades."
         ),
-        examples=[153188],
+        examples=[153038],
     )
     psnr_db: float | None = Field(
         description=(
