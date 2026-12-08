@@ -10,6 +10,12 @@
 # OJO: esta imagen NO tiene ffmpeg; en compose lo ejecuta el otro
 # contenedor (y usada sola, /image/* da 500 "ffmpeg no está instalado").
 #
+# Ejercicio 7: la imagen trae también los tests y lo necesario para
+# ejecutarlos (pytest, pytest-cov, httpx2), para poder hacer:
+#   docker compose run --rm api pytest
+# (sustituye el CMD de uvicorn por "pytest"). Pesa unos MB más; lo
+# revisamos en el ejercicio 9 (tamaño de la imagen).
+#
 # Fuentes:
 #   - FastAPI en contenedores: https://fastapi.tiangolo.com/deployment/docker/
 #   - Referencia del Dockerfile: https://docs.docker.com/reference/dockerfile/
@@ -32,12 +38,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # las instrucciones siguientes (COPY, RUN, CMD) se ejecutan desde aquí.
 WORKDIR /code
 
-# 1) Copiamos SOLO requirements.txt e instalamos dependencias.
+# 1) Copiamos SOLO los requirements e instalamos dependencias.
 #    Así esta capa (la más lenta) queda en caché y solo se repite cuando
-#    cambia requirements.txt, no cada vez que tocamos el código.
+#    cambian los requirements, no cada vez que tocamos el código.
 #    --no-cache-dir: pip no guarda los paquetes descargados (imagen más ligera).
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+#    Ejercicio 7: se instala requirements-test.txt, que incluye
+#    requirements.txt (runtime) + pytest, pytest-cov y httpx2 (tests).
+COPY requirements.txt requirements-test.txt ./
+RUN pip install --no-cache-dir -r requirements-test.txt
 
 # 2) Ahora sí, copiamos el código de la API (carpeta app/ -> /code/app).
 #    Solo copiamos app/: los archivos del S1 y las imágenes no hacen falta
@@ -48,6 +56,21 @@ COPY ./app ./app
 #    En el ejercicio 4 la API hará "from services... import ...", así que el
 #    paquete tiene que estar dentro de la imagen, al lado de app/ (/code).
 COPY ./services ./services
+
+# 3b) Ejercicio 7: los tests y la configuración de pytest, para
+#     "docker compose run --rm api pytest". pytest.ini ya activa la
+#     cobertura (--cov) y falla si baja del 70 %.
+#     - COVERAGE_FILE: coverage guarda sus datos en un archivo; por defecto
+#       en /code, que es de root, y aquí corremos como 1000 -> lo mandamos
+#       a /tmp, donde puede escribir cualquiera.
+#     - PYTEST_ADDOPTS="-p no:cacheprovider": desactiva la caché de pytest
+#       (.pytest_cache), que también intentaría escribir en /code.
+#     https://coverage.readthedocs.io/en/latest/cmd.html#data-file
+#     https://docs.pytest.org/en/stable/how-to/cache.html
+COPY ./tests ./tests
+COPY pytest.ini .
+ENV COVERAGE_FILE=/tmp/.coverage \
+    PYTEST_ADDOPTS="-p no:cacheprovider"
 
 # 4) Ejercicio 5: usuario no root con UID/GID 1000 y la carpeta /data.
 #    - useradd --uid 1000 --user-group -> usuario "api" con UID 1000 y su
