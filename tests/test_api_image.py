@@ -18,11 +18,13 @@ Fuentes:
 
 from io import BytesIO
 
+import numpy as np
 import pytest
 from PIL import Image
 
 from services.ffmpeg_runner import FFmpegTimeoutError
 from services.resize import FFmpegError
+from tests.helpers import imagen_a_bytes
 
 
 def _abrir_png(contenido: bytes) -> Image.Image:
@@ -118,13 +120,54 @@ def test_chroma_devuelve_png_del_mismo_tamano(client, png_color,
     assert img.mode == "RGB"
 
 
-def test_chroma_444_no_pierde_color(client, png_color, ffmpeg_de_verdad):
-    """Con 4:4:4 no se submuestrea nada: la imagen sale igual que entra."""
+@pytest.fixture
+def png_ruido() -> bytes:
+    """PNG en color de 64x48 con ruido aleatorio (semilla fija): cada
+    píxel tiene un color distinto del de al lado, el peor caso para el
+    submuestreo de croma."""
+    rng = np.random.default_rng(0)
+    ruido = rng.integers(0, 256, (48, 64, 3), dtype=np.uint8)
+    return imagen_a_bytes(Image.fromarray(ruido))
+
+
+def _diferencia(original: bytes, respuesta: bytes) -> np.ndarray:
+    """|salida - entrada| píxel a píxel y canal a canal (en int, para que
+    la resta de uint8 no dé la vuelta)."""
+    a = np.array(Image.open(BytesIO(original)).convert("RGB"), dtype=int)
+    b = np.array(_abrir_png(respuesta), dtype=int)
+    return np.abs(b - a)
+
+
+def test_chroma_444_solo_cambia_por_redondeo(client, png_ruido,
+                                             ffmpeg_de_verdad):
+    """Con 4:4:4 no se submuestrea, pero la imagen NO sale idéntica: el
+    viaje RGB -> YUV -> RGB en 8 bits redondea (y ffmpeg usa el rango
+    limitado 16-235 de BT.601), así que algún canal cambia ±1-2. Es lo
+    mismo que vimos en el ex2 del S1 (el rojo puro da V = 255.5).
+
+    Este test lo escribió mal la IA en la primera versión: comprobaba que
+    la salida era IGUAL a la entrada y falló con (5, 250, 129) != (4, 250,
+    128). Ver PROMPTS.md, ejercicio 7.
+    """
     r = client.post("/image/chroma",
-                    files={"file": ("foto.png", png_color, "image/png")},
+                    files={"file": ("ruido.png", png_ruido, "image/png")},
                     data={"mode": "4:4:4"})
-    original = Image.open(BytesIO(png_color)).convert("RGB")
-    assert list(_abrir_png(r.content).getdata()) == list(original.getdata())
+    assert _diferencia(png_ruido, r.content).max() <= 2
+
+
+def test_chroma_420_pierde_color_de_verdad(client, png_ruido,
+                                           ffmpeg_de_verdad):
+    """Con ruido, 4:2:0 (un color para cada 2x2 píxeles) cambia mucho más
+    que 4:4:4: el error medio es como mínimo 10 veces mayor. Así se ve que
+    el submuestreo ocurre de verdad y no es solo redondeo."""
+    def error_medio(modo: str) -> float:
+        r = client.post("/image/chroma",
+                        files={"file": ("ruido.png", png_ruido,
+                                        "image/png")},
+                        data={"mode": modo})
+        return float(_diferencia(png_ruido, r.content).mean())
+
+    assert error_medio("4:2:0") > 10 * error_medio("4:4:4")
 
 
 @pytest.mark.parametrize("modo", ["4:1:1", "420", ""])
