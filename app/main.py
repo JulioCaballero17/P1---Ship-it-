@@ -24,6 +24,7 @@ Fuentes:
 
 from fastapi import FastAPI
 
+from app.limites import LimiteCuerpo
 from app.routers import battle, color, image, jpeg
 
 # Instancia principal de la aplicación. uvicorn busca esta variable
@@ -40,11 +41,25 @@ app = FastAPI(
     ),
 )
 
+# Ejercicio 10 (AI_ATTACKS.md): ningún cuerpo de petición de más de 20 MB.
+# Es un middleware: se ejecuta ANTES que cualquier endpoint, así que un
+# archivo enorme se corta sin llegar a guardarse ni a leerse entero.
+# https://fastapi.tiangolo.com/advanced/middleware/
+app.add_middleware(LimiteCuerpo)
+
 
 # El decorador registra la función como manejador de las peticiones
 # GET a la ruta /health. "tags" solo sirve para agruparla en /docs.
+# Ejercicio 10 (AI_ATTACKS.md, A12): "async def" y no "def". Los endpoints
+# "def" se ejecutan en un grupo de 40 hilos; con 300 peticiones pesadas a
+# la vez estaban todos ocupados y /health se quedaba esperando su turno
+# (más de 30 s sin responder, y el healthcheck de Docker daba la API por
+# muerta). Con "async def" se responde directamente en el bucle de
+# eventos, sin esperar a ningún hilo. Es seguro porque no hace nada que
+# bloquee.
+# https://fastapi.tiangolo.com/async/#path-operation-functions
 @app.get("/health", tags=["health"])
-def health() -> dict[str, str]:
+async def health() -> dict[str, str]:
     """Comprobación de vida (health check) del servicio.
 
     Sirve para saber, sin hacer nada costoso, que la API está levantada y

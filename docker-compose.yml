@@ -122,6 +122,19 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+    # Ejercicio 10 (AI_ATTACKS.md; era la R10 que aplazamos en el ex9):
+    # límites de recursos. Si algo se escapa de los límites de la API
+    # (app/limites.py), Docker solo deja que ESTE contenedor use 2,5 GB de
+    # RAM y 2 CPUs: no se come la memoria de todo el ordenador. Medido: el
+    # peor caso permitido (4 /battle de 2048x2048 a la vez) llega a 1,85 GB.
+    # Si se pasa, el kernel mata el proceso y "restart" lo vuelve a
+    # arrancar solo. El /tmp en memoria (tmpfs) también cuenta en el límite.
+    # https://docs.docker.com/reference/compose-file/services/#mem_limit
+    # https://docs.docker.com/reference/compose-file/services/#cpus
+    # https://docs.docker.com/reference/compose-file/services/#restart
+    mem_limit: 2560m
+    cpus: 2.0
+    restart: unless-stopped
     # Usuario: NO se pone "user:" aquí; la imagen de la API ya trae
     # "USER 1000:1000" en su Dockerfile (así también corre como 1000 si se
     # usa sola, como en el ex1).
@@ -152,6 +165,11 @@ services:
     # "USER 1000:1000".
     # Sin "init: true": worker.sh maneja SIGTERM con "trap" y espera a sus
     # propios hijos (wait), así que no hace falta un init (tini) delante.
+    # Ejercicio 10: límites de recursos (ver los de la API). ffmpeg con una
+    # imagen de 4 megapíxeles como mucho gasta muy poco.
+    mem_limit: 512m
+    cpus: 1.0
+    restart: unless-stopped
     # Ejercicio 9: el mismo endurecimiento que la API (ver arriba).
     # worker.sh solo escribe en /data (la cola y las imágenes) y en /tmp
     # (el stderr de cada ffmpeg).

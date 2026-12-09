@@ -2021,3 +2021,54 @@ docker run --rm practice1-ffmpeg -version -> ffmpeg 8.1.4 (Alpine)
 
 Capturas en `screenshots/p1/ex9_antes.png`, `ex9_despues.png` y
 `ex9_tests_alpine.png`.
+
+## Ejercicio 10 – AI as attacker
+
+Herramienta: Claude (Opus 5.5) en la app de Claude, con acceso a la carpeta
+del repo, en mi rama `Carrascal`.
+
+El entregable de este ejercicio es **[AI_ATTACKS.md](AI_ATTACKS.md)**: ahí
+están el prompt completo, cada ataque (¿funcionó?), el arreglo con el
+enlace a su commit, el antes y el después medidos y la verificación. Aquí
+solo el resumen, para que PROMPTS.md tenga todos los ejercicios.
+
+### Prompt
+
+Mis mensajes: *"ya"* (empezar) y *"ok"* (aceptar el plan de arreglos). El
+encargo que siguió la IA está copiado entero en AI_ATTACKS.md, sección 1.
+
+### Qué hizo la IA
+
+- Sacó 12 ataques y los lanzó todos contra la API de verdad (modo volumen
+  con el worker real), midiendo tiempo y memoria. Funcionaron 4: archivo
+  de 300 MB, bomba de 400 MP (500), bomba de 77 KB y 9000x9000 (89 s y
+  2,1 GB de RAM) y 300 peticiones a la vez (/health muerto 30 s).
+- Me enseñó la tabla y el plan, y después de que dijera que sí: límite de
+  20 MB por petición, límite de 4 MP mirando solo la cabecera, /health
+  asíncrono, máximo 4 peticiones pesadas a la vez (503 para el resto) y
+  límites de memoria y CPU en el compose. Los límites, elegidos con
+  medidas.
+- 16 tests nuevos (tests/test_limites.py) y un script que repite todos
+  los ataques (ataques/ataques.py), solo con la biblioteca estándar para
+  poder lanzarlo en un contenedor desechable.
+
+### Qué tuve que arreglar a mano
+
+Nada en el código. Probé todo en Docker en mi PC: los tests (304 pasan) y
+el script de ataques contra mi propio compose (26 pruebas, ningún ataque
+funciona). Con docker stats comprobé que, después de recibir 680 MB de
+ataques, la API seguía usando menos de 100 MB. Por el camino salieron dos
+cosas que están contadas en AI_ATTACKS.md, sección 4: el primer arreglo
+de los envíos chunked daba 400 en vez de 413, y un falso positivo de curl
+que hacía parecer que la inyección en "mode" funcionaba.
+
+### Cómo lo he verificado
+
+```text
+docker compose run --rm api pytest -q   -> 304 passed, 19 skipped, 99.27 %
+docker run ... ataques/ataques.py       -> 26 pruebas, 0 ataques que funcionan
+docker stats                            -> api 98 MiB / 2.5 GiB tras 680 MB de ataques
+```
+
+Capturas en `screenshots/p1/ex10_tests.png`, `ex10_ataques.png` y
+`ex10_docker_stats.png`.
