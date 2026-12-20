@@ -18,3 +18,25 @@ env/
 
 # Archivos del sistema (Mac)
 .DS_Store
+
+# --- S2 (MPEG-4 Lab): vídeos y audios ---
+# Big Buck Bunny y todo lo que generemos va en media/ y nunca se sube.
+# Es "media/*" y no "media/": si se ignora la carpeta entera, git no mira
+# dentro y la excepción de .gitkeep no funcionaría.
+media/*
+!media/.gitkeep
+# Y por si algún vídeo o audio acaba fuera de media/:
+*.mp4
+*.m4a
+*.mkv
+*.mov
+*.avi
+*.webm
+*.aac
+*.mp3
+*.ac3
+*.wav
+*.y4m
+*.yuv
+# Los .yuv del ex3 del S1 ya están en el repo y se tienen que quedar.
+!s1/**/*.yuv
