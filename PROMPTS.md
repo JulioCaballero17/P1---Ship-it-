@@ -2072,3 +2072,207 @@ docker stats                            -> api 98 MiB / 2.5 GiB tras 680 MB de a
 
 Capturas en `screenshots/p1/ex10_tests.png`, `ex10_ataques.png` y
 `ex10_docker_stats.png`.
+
+# S2 – MPEG-4 Lab
+
+## Ejercicio 1 – Dar contexto a la IA
+
+### Prompt
+
+~~~~markdown
+Hola! Te pongo en contexto rápido y luego te explico qué quiero, ¿vale?
+
+## 1. Contexto del proyecto
+
+Estoy haciendo el seminario **S2 "MPEG-4 Lab"** de la asignatura de codificación de vídeo de la UPF (Containers · GOP · Motion vectors · AI agents). El S2 se hace **en el mismo repo que la práctica P1 "Ship it! JPEG as a Service"**: cada cosa nueva del S2 = un endpoint nuevo en la API que ya tenemos.
+
+Lo que ya hay en el repo (léelo tú mismo para confirmarlo, no te fíes solo de este resumen):
+
+- `app/main.py`: la app de FastAPI (`GET /health`) y el registro de routers.
+- `app/routers/`: `color.py`, `image.py`, `jpeg.py` (un router por grupo, con `prefix` y `tags`). Los routers NO tienen comandos de ffmpeg: validan la entrada, llaman a `services/` y traducen errores a 400/422/500.
+- `app/schemas.py`: modelos de Pydantic y enums (p. ej. `ChromaMode`).
+- `services/`: la lógica (código del S1 migrado: dct, dwt, rle, zigzag, mini_jpeg, metrics, color, resize, chroma).
+- `services/ffmpeg_runner.py`: **la única forma de ejecutar ffmpeg** (`run_ffmpeg(args, context=...)`, sin `"ffmpeg"` delante) y `ffmpeg_work_dir()` para las carpetas temporales. Modo `FFMPEG_MODE=local` (subprocess, Mac y tests) o `volume` (docker-compose: la API deja un `.job` en el volumen y `ffmpeg/worker.sh` lo ejecuta en el contenedor de FFmpeg).
+- `Dockerfile` (API, sin ffmpeg, UID 1000), `ffmpeg/Dockerfile` + `ffmpeg/worker.sh`, `docker-compose.yml` (proyecto `practice1`, volumen `shared-data` en `/data`).
+- `tests/` con pytest (`pytest.ini` con `pythonpath = .`, fixtures en `conftest.py`, los tests que necesitan ffmpeg hacen skip si no está).
+- `requirements.txt` (runtime, versiones fijadas con `==`) y `requirements-dev.txt` (pytest, flake8).
+- `PROMPTS.md` (registro de prompts del P1, ejercicio a ejercicio), `AI_REVIEW.md`, `EX5_JUSTIFICATION.md`, `screenshots/p1/`, `s1/`.
+
+Este es el **ejercicio 1** del S2. Los siguientes (NO los hagas ahora, solo para que sepas hacia dónde vamos) son endpoints que trabajan con **vídeo** (Big Buck Bunny): cambiar resolución, chroma subsampling de un vídeo, info del vídeo con ffprobe, montar un MP4 con 1 vídeo + 3 pistas de audio (AAC mono, MP3 estéreo, AC3), contar pistas, vídeo con macroblocks y motion vectors, vídeo con histograma YUV, explorador de GOP (tipos de frame I/P/B y tamaños) y una "prompt battle" entre dos IAs.
+
+## 2. Enunciado del ejercicio 1
+
+> **Give the AI some context.** Write an AI_CONTEXT.md (or CLAUDE.md / AGENTS.md) for your repo: architecture, conventions, how you call FFmpeg, how you test. Set up an AI coding agent of your choice on your repo and feed it this file. Give the agent the same task with and without the context file. What changes?
+> Deliver: AI_CONTEXT.md + the before/after comparison
+
+## 3. Qué quiero que hagas
+
+En esta sesión SOLO haces la parte 1 (el archivo de contexto) y preparas la parte 2 (la comparación la lanzo yo en sesiones nuevas, ver 3.3).
+
+### 3.1. `CLAUDE.md` en la raíz del repo
+
+Escríbelo **después de leer el repo de verdad** (main, routers, services, ffmpeg_runner, worker, tests, Dockerfiles, compose, PROMPTS.md y el `git log`). Lo llamamos `CLAUDE.md` porque así el agente lo carga solo al arrancar en el repo. Tiene que ser **corto y útil para un agente** (máximo ~150 líneas): reglas concretas y comprobables, no una redacción. Secciones:
+
+1. **Qué es el proyecto**: P1 + S2, una frase cada uno.
+2. **Arquitectura**: árbol de carpetas comentado y el flujo de una petición (router → service → `run_ffmpeg` → local / worker por volumen).
+3. **Cómo se llama a FFmpeg** (la parte más importante):
+   - Nunca `subprocess` directo en routers ni services: siempre `run_ffmpeg([...], context="...")`.
+   - Carpetas temporales siempre con `with ffmpeg_work_dir() as carpeta:`, nombres fijos (no el nombre que manda el cliente), leer la salida dentro del `with`.
+   - Por qué: en docker-compose ffmpeg corre en OTRO contenedor y solo ve el volumen.
+   - **Punto abierto (no lo resuelvas ahora):** el worker solo ejecuta `ffmpeg`, así que en el S2 habrá que decidir cómo se ejecuta `ffprobe`. Déjalo apuntado como pendiente.
+4. **Convenciones de código**: lo que veas que se usa de verdad (comentarios y docstrings en español, sección "Fuentes:" con links en los docstrings, PEP8/flake8, type hints, `Annotated[..., File()/Form()]`, enums en `app/schemas.py`, respuestas binarias con `Response(content=..., media_type=...)`, errores 400 = culpa del cliente, 422 = validación de FastAPI, 500 = fallo de ffmpeg/worker, etc.).
+5. **Vídeos**: los vídeos (Big Buck Bunny y todo lo que se genere) **nunca** se suben a GitHub; van en `media/` (ignorada). Los tests usan vídeos sintéticos pequeños generados con ffmpeg (`testsrc`, `sine`), no BBB.
+6. **Cómo se testea**: comandos exactos (`python -m pytest -v`, `flake8 app services tests`, `uvicorn app.main:app --reload`, `docker compose up --build`), y la regla de que cada service nuevo lleva su `tests/test_*.py` y los tests de ffmpeg hacen skip si no está instalado.
+7. **Git**: commits pequeños en inglés con prefijo (`feat(api):`, `feat(services):`, `test:`, `docs:`, `build:`, `chore:`), uno por cambio lógico.
+8. **Registro de la IA**: cada ejercicio del S2 se documenta en `PROMPTS.md` con *Prompt / Qué hizo la IA / Qué tuve que arreglar a mano / Cómo lo he verificado*, y el log completo del agente va en `agent_logs/`.
+9. **Qué NO hacer**: no tocar `s1/` ni lo del P1 salvo que se pida, no añadir extras que no pide el enunciado, no subir vídeos, no meter dependencias nuevas sin ponerlas en `requirements*.txt` con versión fijada.
+
+### 3.2. Preparación del S2
+
+- `.gitignore`: añade `media/` y las extensiones de vídeo/audio (`*.mp4`, `*.mkv`, `*.mov`, `*.avi`, `*.webm`, `*.aac`, `*.mp3`, `*.ac3`, `*.yuv` nuevos…) **sin** dejar de seguir los archivos que ya están en el repo (comprueba con `git status` / `git ls-files` que no desaparece nada del S1/P1; si una regla los afectara, explícamelo).
+- Crea `media/.gitkeep` (y que `.gitkeep` sí se siga) y `agent_logs/.gitkeep`.
+- Añade `media/` al `.dockerignore`.
+
+### 3.3. La comparación con/sin contexto (la lanzo yo, tú prepárala)
+
+Crea `EX1_COMPARISON.md` con la **plantilla** de la comparación (sin rellenar resultados, que todavía no existen):
+
+- La **tarea idéntica** que se le dará al agente las dos veces, literal, en un bloque de código:
+  > Añade a la API un endpoint que cambie la resolución de un vídeo con FFmpeg. Recibe el vídeo y la anchura y altura de salida, y devuelve el vídeo redimensionado. Añade tests.
+- El **procedimiento** (para que se pueda repetir):
+  1. Rama `ex1-sin-contexto` desde `main`, borrando `CLAUDE.md` en esa rama (commit `chore: remove CLAUDE.md for ex1 baseline`). Sesión NUEVA del agente, pegar la tarea, dejarle trabajar sin ayudar, exportar el log a `agent_logs/ex1_sin_contexto.md`.
+  2. Rama `ex1-con-contexto` desde `main` (con `CLAUDE.md`). Sesión NUEVA, misma tarea, mismo agente y modelo, exportar el log a `agent_logs/ex1_con_contexto.md`.
+  3. Ninguna de las dos ramas se mergea a `main` (el ex2 se hace aparte); se suben para que se vean en el historial.
+- Una **tabla** con criterios que se puedan comprobar mirando el diff, con columnas *Sin contexto / Con contexto*:
+  - ¿Usa `run_ffmpeg` o `subprocess` directo? ¿Usa `ffmpeg_work_dir`?
+  - ¿Dónde pone el código (router nuevo/existente, service nuevo)?
+  - ¿Funcionaría en docker-compose (modo `volume`)?
+  - ¿Valida la entrada (400/422) y traduce errores de ffmpeg a 500?
+  - ¿Tests? ¿Pasan? ¿Usan vídeo sintético o se inventan/suben un vídeo?
+  - ¿Comentarios/docstrings en español con fuentes?
+  - ¿Commits con el formato del repo? ¿Ha intentado subir algún vídeo?
+  - Nº de archivos y líneas cambiadas (`git diff --stat main`), tiempo y nº de intervenciones mías.
+- Una sección vacía **"Conclusión: qué cambia"** para rellenar después.
+
+## 4. Cómo quiero el código / los archivos
+
+- Todo en español salvo los mensajes de commit.
+- `CLAUDE.md` tiene que describir **lo que hay**, no lo que te gustaría que hubiera. Si ves algo incoherente en el repo, dímelo en la explicación, no lo arregles.
+- No toques código de `app/`, `services/` ni `tests/` en este ejercicio.
+
+## 5. Verificación
+
+- `python -m pytest -v` y `flake8 app services tests` siguen pasando igual que antes (enséñame el output).
+- `git status` y `git ls-files | wc -l` antes y después del cambio del `.gitignore`: no se deja de seguir ningún archivo que ya estaba.
+- Prueba que el `.gitignore` funciona: crea un `media/prueba.mp4` vacío, enséñame que `git status` no lo ve y bórralo.
+- Relee `CLAUDE.md` comprobando cada ruta, nombre de función y comando contra el repo real.
+
+## 6. EXPLÍCAMELO TODO (esto es lo más importante)
+
+Cuando acabes, como si fueras mi profe:
+
+- Qué es un archivo de contexto para un agente, por qué existe (el agente empieza cada sesión sin memoria del proyecto) y qué diferencia hay entre `CLAUDE.md`, `AGENTS.md` y `AI_CONTEXT.md`.
+- Cada sección de `CLAUDE.md`: por qué está y qué error del agente intenta evitar.
+- Qué esperas que cambie en la comparación con/sin contexto y por qué (para luego ver si acierto).
+- Cualquier incoherencia que hayas visto en el repo.
+- 2-3 preguntas que me podría hacer el profe sobre este ejercicio, con sus respuestas.
+
+## 7. Git
+
+Commits separados, por ejemplo:
+1. `docs: add CLAUDE.md with project context for AI agents`
+2. `chore: ignore media/ and video/audio files for S2`
+3. `docs: add ex1 comparison template`
+4. `docs: add S2 ex1 prompt to PROMPTS.md`
+
+NO hagas push y NO crees todavía las ramas de la comparación (las hago yo).
+
+## 8. PROMPTS.md
+
+Al final de `PROMPTS.md` añade un título `# S2 – MPEG-4 Lab` y debajo:
+
+## Ejercicio 1 – Dar contexto a la IA
+
+### Prompt
+(este prompt entero, literal, dentro de un bloque `~~~~markdown`)
+
+### Log del agente
+(enlace a `agent_logs/ex1_context_file.md`, que lo exporto yo, y a los dos logs de la comparación)
+
+### Qué hizo la IA
+(resumen corto tuyo)
+
+### Qué tuve que arreglar a mano
+(déjalo vacío, lo relleno yo)
+
+### Cómo lo he verificado
+(los comandos de la sección 5 con su output)
+
+## 9. Si algo no está claro
+
+Si algo del enunciado o del repo no te cuadra, pregúntame antes de inventártelo.
+~~~~
+
+### Log del agente
+
+- Esta sesión: [agent_logs/ex1_context_file.md](agent_logs/ex1_context_file.md)
+- Comparación sin contexto: [agent_logs/ex1_sin_contexto.md](agent_logs/ex1_sin_contexto.md)
+- Comparación con contexto: [agent_logs/ex1_con_contexto.md](agent_logs/ex1_con_contexto.md)
+
+### Qué hizo la IA
+
+- Vio que mi rama `Julio-Caballero` iba 53 commits por detrás de
+  `origin/main` (le faltaban los ejercicios 6–10 de la P1) y me preguntó
+  sobre qué base trabajar. Elegí actualizarla (`git merge --ff-only`).
+- **`CLAUDE.md`** (125 líneas, 9 secciones), escrito después de leer el
+  repo. Deja como puntos abiertos `ffprobe` y los límites pensados para
+  imágenes (20 MB por petición, 30 s de espera al worker).
+- **`.gitignore`**: `media/*` con la excepción `!media/.gitkeep`, las
+  extensiones de vídeo y audio, y la excepción `!s1/**/*.yuv` para los
+  cuatro `.yuv` del S1. **`.dockerignore`**: `media/`.
+- **`EX1_COMPARISON.md`**: la plantilla de la comparación, sin resultados.
+  Añadió una lista de cosas que pueden falsearla (por ejemplo, que este
+  `PROMPTS.md` también está en la rama sin contexto).
+- No tocó nada de `app/`, `services/` ni `tests/`.
+
+### Qué tuve que arreglar a mano
+
+### Cómo lo he verificado
+
+```text
+# Antes hubo que instalar en el .venv lo que faltaba (pytest-cov, httpx2):
+$ pip install -r requirements-dev.txt
+
+$ python -m pytest -v
+antes:   322 passed, 1 skipped, cobertura 99.27 %
+después: 322 passed, 1 skipped, cobertura 99.27 %  (mismos resultados test a test)
+(el skip es test_ssim_igual_que_scikit_image: scikit-image no está instalado)
+
+$ flake8 app services tests
+(sin errores, antes y después)
+
+$ git ls-files | wc -l        # antes y después de cambiar el .gitignore
+103
+103                           (y la lista de archivos es idéntica)
+$ git ls-files -ci --exclude-standard
+(vacío: ningún archivo seguido queda afectado por una regla)
+
+$ touch media/prueba.mp4 && git status --short -uall
+ M .dockerignore
+ M .gitignore
+?? CLAUDE.md
+?? EX1_COMPARISON.md
+?? agent_logs/.gitkeep
+?? media/.gitkeep
+$ rm media/prueba.mp4         (no aparece: ignorado)
+
+# CLAUDE.md contra el repo, con un script: 35 rutas, nombres de funciones,
+# clases y variables, límites, type hints, docstrings y "import subprocess"
+# solo en ffmpeg_runner.py
+fallos: 0
+
+$ uvicorn app.main:app --reload --port 8017   -> GET /health {"status":"ok"}
+$ docker compose config --quiet               -> YAML válido
+(Docker Desktop estaba cerrado: "docker compose up --build" y
+ "docker compose run --rm api pytest" NO se han ejecutado)
+```
