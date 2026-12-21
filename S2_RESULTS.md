@@ -579,3 +579,15 @@ En Docker (el `ffprobe` lo ejecuta el contenedor de FFmpeg, trabajo
 | texto (`no_video.txt`) | 400 `El archivo no es un vídeo válido o está corrupto.` |
 | sin `file` | 422 |
 | worker parado / sin ffprobe | 500 |
+
+## Ejercicio 7 – Macroblocks y motion vectors
+
+### Primer comando de la IA
+
+Escrito antes de probar nada ni de mirar la ayuda de ffmpeg (se deja tal
+cual; lo que estaba mal se explica en *Qué estaba mal*):
+
+```bash
+ffmpeg -flags2 +export_mvs -debug vis_mb_type -i media/bbb_20s.mp4 \
+  -vf codecview=mv=pf+bf+bb -c:v libx264 -an media/bbb_mv.mp4
+```
