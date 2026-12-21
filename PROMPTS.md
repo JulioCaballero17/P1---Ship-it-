@@ -2495,3 +2495,149 @@ $ docker compose run --rm api pytest
 
 $ docker compose down
 ```
+
+## Ejercicio 3 – Chroma subsampling
+
+### Prompt
+
+<!-- PROMPT_EX3 -->
+
+### Log del agente
+
+[agent_logs/ex3_chroma.md](agent_logs/ex3_chroma.md)
+
+### Qué hizo la IA
+
+- **`services/video_chroma.py`**: `change_video_chroma(entrada, salida,
+  mode)` con `-map 0:v:0 -map 0:a:0? -c:v libx264 -preset medium -crf 23
+  -pix_fmt <yuv444p|yuv422p|yuv420p> -c:a aac`. Reutiliza la tabla
+  `PIX_FMTS` de `services/chroma.py` (P1, `/image/chroma`); un modo raro da
+  `ValueError` sin llamar a ffmpeg. Pasa por `run_ffmpeg`.
+- **`app/routers/video.py`**: `POST /video/chroma` con `mode` del enum
+  `ChromaMode` (otro valor → 422). Sacó el flujo común del ex2 (leer →
+  vacío 400 → `check_video` 400 → procesar → 500) a `_procesar_video`, y
+  `_error_500` recibe ahora qué estaba haciendo ffmpeg para el mensaje.
+  `/video/resize` se comporta igual (sus tests pasan sin cambios).
+- **Tests**: `tests/test_video_chroma.py` (15) y
+  `tests/test_api_video_chroma.py` (19). Helper nuevo en
+  `tests/helpers.py`: `bytes_por_pixel` (saca 1 fotograma en crudo con
+  `-f rawvideo` y divide por ancho x alto: 3 / 2 / 1,5), que sirve para
+  saber el croma sin ffprobe y funciona también con el worker.
+- **README**: fila nueva en la tabla de endpoints.
+- **`S2_RESULTS.md`** (nuevo): tamaños y bitrates de las tres salidas,
+  ffprobe (pix_fmt y profile), tamaño de 1 s en crudo, tabla resumen,
+  experimento con `chroma_qp_offset`, PSNR por plano y comentario.
+- **Capturas**: `screenshots/s2/ex3_chroma_{444,422,420}.png` (t = 10 s).
+
+### Decisiones
+
+- **"Mismos ajustes" = mismo comando.** Se ponen a mano `-preset medium
+  -crf 23` (los valores por defecto de libx264) para que se vea que son
+  iguales en los tres modos. Calidad constante (CRF) y no bitrate fijo:
+  con un bitrate fijo los tres MP4 pesarían lo mismo y no habría nada que
+  comparar.
+- **No se corrige el `chroma_qp_offset`.** Al medir, el 4:4:4 salía MÁS
+  pequeño que el 4:2:0. La causa: libx264 suma +6 al QP del croma en
+  4:4:4 (offset +4 frente a −2 en 4:2:0/4:2:2, leído de las opciones que
+  x264 guarda en el stream). El enunciado pide que solo cambie
+  `-pix_fmt`, así que el endpoint lo deja así, y en `S2_RESULTS.md` hay un
+  experimento aparte (fuera de la API) igualando el offset (−6 en 4:4:4):
+  entonces sale 1,21 : 1,11 : 1.
+- **Reutilizar `PIX_FMTS`** de `services/chroma.py` en vez de repetir la
+  tabla: es la misma correspondencia modo → pix_fmt que en la P1.
+- **Refactor del router del ex2** (`_procesar_video`): los dos endpoints
+  tenían el mismo flujo de 30 líneas. Va en el mismo commit que el
+  endpoint (`feat(api)`), explicado en el mensaje.
+- **Tamaños impares**: en 4:2:0 (alto o ancho impar) y 4:2:2 (ancho impar)
+  libx264 no puede codificar y la API da **500** ("ffmpeg falló al cambiar
+  el submuestreo de croma"). No se recorta ni se escala para no cambiar
+  nada más que el croma, y saber el tamaño antes exigiría ffprobe (punto
+  abierto). Hay un test que lo documenta (`test_real_tamano_impar`).
+- **Límites**: no se tocan. Con `bbb_20s.mp4` (320x180) el worker tarda
+  ~3–4 s por modo, muy lejos de los 30 s.
+- **Test de tamaños**: solo se comprueba que 4:2:0 es el más pequeño; el
+  orden 4:4:4 vs 4:2:2 no es fijo (ver la decisión del offset).
+
+### Qué tuve que arreglar a mano
+
+### Cómo lo he verificado
+
+```text
+$ python -m pytest -v
+391 passed, 1 skipped, cobertura 99.34 %
+(services/video_chroma.py al 100 %; el skip es test_ssim_igual_que_scikit_image)
+
+$ flake8 app services tests
+(sin errores)
+
+# --- En local (uvicorn, ffmpeg del Mac) ---
+$ curl -s -o media/bbb_20s_chroma_444.mp4 -F "file=@media/bbb_20s.mp4" -F "mode=4:4:4" http://localhost:8000/video/chroma
+4:4:4 -> HTTP 200, 757895 bytes, 0.329754 s
+4:2:2 -> HTTP 200, 821427 bytes, 0.285806 s
+4:2:0 -> HTTP 200, 772912 bytes, 0.262409 s
+
+$ ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,profile,pix_fmt,width,height,bit_rate -show_entries format=duration,bit_rate -of default=nw=1 media/bbb_20s_chroma_444.mp4
+codec_name=h264
+profile=High 4:4:4 Predictive
+width=320
+height=180
+pix_fmt=yuv444p
+bit_rate=169208
+duration=20.010667
+bit_rate=302996
+(422: profile=High 4:2:2, pix_fmt=yuv422p, vídeo 194620 b/s, total 328395 b/s)
+(420: profile=High, pix_fmt=yuv420p, vídeo 175214 b/s, total 308999 b/s)
+(audio en los tres: codec_name=aac, bit_rate=128098)
+
+$ strings media/bbb_20s_chroma_444.mp4 | grep -o "chroma_qp_offset=[-0-9]*"
+chroma_qp_offset=4        (422 y 420: chroma_qp_offset=-2)
+
+$ ffmpeg -v error -y -i media/bbb_20s.mp4 -t 1 -f rawvideo -pix_fmt yuv444p media/raw_1s_yuv444p.yuv
+yuv444p 1s crudo: 4147200 bytes
+yuv422p 1s crudo: 2764800 bytes
+yuv420p 1s crudo: 2073600 bytes
+
+$ curl ... -F "mode=4:1:1" ...
+{"detail":[{"type":"enum","loc":["body","mode"],"msg":"Input should be '4:4:4', '4:2:2' or '4:2:0'","input":"4:1:1","ctx":{"expected":"'4:4:4', '4:2:2' or '4:2:0'"}}]}
+HTTP 422
+$ curl ... -F "file=@media/no_video.txt" -F "mode=4:2:0" ...
+{"detail":"El archivo no es un vídeo válido o está corrupto."}
+HTTP 400
+$ curl ... -F "file=@media/bbb.mp4" (62 MB) -F "mode=4:2:0" ...
+{"detail": "El archivo es demasiado grande (máximo 20 MB)."}
+HTTP 413
+
+$ ffmpeg -v error -y -ss 10 -i media/bbb_20s_chroma_444.mp4 -frames:v 1 screenshots/s2/ex3_chroma_444.png
+(igual para 422 y 420; abiertas con Read: las tres iguales, prado y árboles
+ sin manchas de color)
+
+# --- En Docker (docker compose up --build -d) ---
+4:4:4 -> HTTP 200, 761439 bytes, 3.746368 s
+4:2:2 -> HTTP 200, 821649 bytes, 3.517158 s
+4:2:0 -> HTTP 200, 773134 bytes, 2.821293 s
+444: High 4:4:4 Predictive,320,180,yuv444p audio=aac
+422: High 4:2:2,320,180,yuv422p audio=aac
+420: High,320,180,yuv420p audio=aac
+$ curl ... -F "mode=4:1:1" ...                 -> HTTP 422 (enum)
+$ curl ... -F "file=@media/no_video.txt" ...   -> HTTP 400 "El archivo no es un vídeo válido o está corrupto."
+
+$ docker compose logs ffmpeg | tail -9
+ffmpeg-1  | 2026-12-21T15:59:08Z [worker] 7a310688f30e447fb602c2483cd48b86 termina código=0
+ffmpeg-1  | 2026-12-21T15:59:08Z [worker] 69787f0bf91b4d588e505c081a3bf209 empieza (18 argumentos)
+ffmpeg-1  | 2026-12-21T15:59:11Z [worker] 69787f0bf91b4d588e505c081a3bf209 termina código=0
+ffmpeg-1  | 2026-12-21T15:59:11Z [worker] 013ba5551f024f4d972113e763b7dba5 empieza (11 argumentos)
+ffmpeg-1  | 2026-12-21T15:59:11Z [worker] 013ba5551f024f4d972113e763b7dba5 termina código=0
+ffmpeg-1  | 2026-12-21T15:59:12Z [worker] beac9062a6b848628c2d6fff92fd6817 empieza (18 argumentos)
+ffmpeg-1  | 2026-12-21T15:59:14Z [worker] beac9062a6b848628c2d6fff92fd6817 termina código=0
+ffmpeg-1  | 2026-12-21T15:59:14Z [worker] 9584e6bf838e4dbe9def1e8afd070548 empieza (11 argumentos)
+ffmpeg-1  | 2026-12-21T15:59:14Z [worker] 9584e6bf838e4dbe9def1e8afd070548 termina código=183
+(11 argumentos = check_video, 18 = change_video_chroma; el 183 es el .txt.
+ El 422 no llega al worker.)
+
+$ docker compose run --rm api pytest
+358 passed, 34 skipped, cobertura 99.34 %
+(skips: los tests que llaman a ffmpeg directamente en el contenedor de la
+ API, que no lo tiene; los del endpoint van por el worker)
+
+$ docker compose down
+```
