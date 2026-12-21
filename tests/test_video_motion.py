@@ -60,7 +60,7 @@ def test_comando_exacto(mock_run, tmp_path):
         "-i", str(entrada),
         "-map", "0:v:0",
         "-vf", "codecview=mv=pf+bf+bb:block=1",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
         "-an",
         str(salida),
     ]

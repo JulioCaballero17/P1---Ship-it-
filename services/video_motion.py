@@ -31,7 +31,8 @@ sí tengan B. En los fotogramas I no hay vectores (todo es intra).
 Por qué hay que recodificar: ``codecview`` es un filtro, y los filtros
 trabajan con fotogramas decodificados; luego hay que volver a comprimir
 (``libx264``). Los vectores que se ven son los del ORIGINAL, no los de la
-nueva codificación.
+nueva codificación. Esa recodificación es con pérdidas y puede emborronar
+las líneas de 1 px: por eso se usa ``-crf 18`` y no el 23 por defecto.
 
 Este módulo no comprueba nada de HTTP: lo hace ``app/routers/video.py``.
 
@@ -65,7 +66,7 @@ def draw_motion_vectors(input_path: str | Path,
         ffmpeg -y -flags2 +export_mvs -export_side_data +venc_params
             -i <input_path> -map 0:v:0
             -vf codecview=mv=pf+bf+bb:block=1
-            -c:v libx264 -pix_fmt yuv420p -an <output_path>
+            -c:v libx264 -crf 18 -pix_fmt yuv420p -an <output_path>
 
     Args:
         input_path: Ruta del vídeo de entrada.
@@ -92,7 +93,13 @@ def draw_motion_vectors(input_path: str | Path,
         "-map", "0:v:0",
         "-vf", FILTRO_CODECVIEW,
         # H.264 4:2:0 de 8 bits, el que reproduce cualquier navegador.
+        # CRF 18 (más calidad que el 23 por defecto): las flechas y los
+        # puntos son de 1 px. Con 23, libx264 codifica el fotograma I del
+        # original como P/B copiando bloques del anterior sin residuo, y
+        # se ven "puntos fantasma" donde no hay vectores (ver
+        # S2_RESULTS.md, ex7). Coste: ~1,8x más bytes.
         "-c:v", "libx264",
+        "-crf", "18",
         "-pix_fmt", "yuv420p",
         "-an",
         str(output_path),
