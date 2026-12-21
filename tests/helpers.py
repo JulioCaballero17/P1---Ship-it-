@@ -9,6 +9,7 @@ https://docs.pytest.org/en/stable/reference/fixtures.html
 
 from io import BytesIO
 
+import numpy as np
 from PIL import Image
 
 from services.ffmpeg_runner import FFmpegError, ffmpeg_work_dir, run_ffmpeg
@@ -179,3 +180,58 @@ def generar_video_con_audios(audios: int = 2, segundos: int = 1) -> bytes:
         args.append(str(salida))
         run_ffmpeg(args, context="al generar el vídeo de test con audios")
         return salida.read_bytes()
+
+
+# --- S2, ex7: vídeo con movimiento -----------------------------------------
+
+def generar_video_con_movimiento(segundos: int = 1) -> bytes:
+    """Genera un MP4 sintético (H.264 Constrained Baseline, como Big Buck
+    Bunny, 160x96, 24 fps) con un fondo gris QUIETO y un cuadrado de
+    ``testsrc`` de 32x32 que se mueve hacia la derecha a 48 px/s (2 px por
+    fotograma). Así hay vectores de movimiento en el cuadrado y vectores
+    cero en el fondo.
+
+    Args:
+        segundos: Duración.
+
+    Returns:
+        Los bytes del MP4.
+    """
+    with ffmpeg_work_dir() as carpeta:
+        salida = carpeta / "movimiento.mp4"
+        args = ["-y",
+                "-f", "lavfi", "-i",
+                f"color=c=gray:size=160x96:rate=24:duration={segundos}",
+                "-f", "lavfi", "-i",
+                f"testsrc=size=32x32:rate=24:duration={segundos}",
+                # overlay: el cuadrado en x = 8 + 48*t, y = 32.
+                "-filter_complex", "[0][1]overlay=x='8+48*t':y=32",
+                "-c:v", "libx264", "-profile:v", "baseline",
+                "-pix_fmt", "yuv420p", str(salida)]
+        run_ffmpeg(args, context="al generar el vídeo de test con "
+                                 "movimiento")
+        return salida.read_bytes()
+
+
+def fotograma_gris(mp4: bytes, numero: int) -> np.ndarray:
+    """El fotograma ``numero`` (0 = el primero) en escala de grises, como
+    matriz de numpy, sacado con ffmpeg en crudo (``-pix_fmt gray``).
+
+    Args:
+        mp4: Bytes del vídeo.
+        numero: Índice del fotograma.
+
+    Returns:
+        Matriz ``alto x ancho`` de ``uint8``.
+    """
+    ancho, alto = tamano_del_video(mp4)
+    with ffmpeg_work_dir() as carpeta:
+        entrada = carpeta / "video"
+        crudo = carpeta / "fotograma.gray"
+        entrada.write_bytes(mp4)
+        run_ffmpeg(["-y", "-i", str(entrada),
+                    "-vf", f"select=eq(n\\,{numero})", "-frames:v", "1",
+                    "-pix_fmt", "gray", "-f", "rawvideo", str(crudo)],
+                   context="al sacar un fotograma en gris")
+        datos = np.frombuffer(crudo.read_bytes(), dtype=np.uint8)
+    return datos.reshape(alto, ancho)
