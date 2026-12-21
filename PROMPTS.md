@@ -3864,3 +3864,104 @@ media/ex8_local_6.png   nubes + árboles: Y cargada a la derecha, U/V estrechas,
 media/ex8_local_17.png  pájaro y cielo azul: U desplazada a la derecha (azul)
 screenshots/s2/ex8_histogram.png  (t = 6 s, salida de Docker): vídeo + las 3 gráficas con sus barras de escala
 ```
+
+## Ejercicio 9 – Explorador de GOP
+
+### Prompt
+
+<!-- PROMPT_EX9 -->
+
+### Log del agente
+
+[agent_logs/ex9_gop.md](agent_logs/ex9_gop.md)
+
+### Qué hizo la IA
+
+- `services/video_gop.py`:
+  - `analyze_gop` ejecuta `ffprobe -select_streams v:0 -show_frames -show_entries frame=pict_type,pkt_size,key_frame,best_effort_timestamp_time -print_format json`, con `run_ffprobe`.
+  - `summarize_gop` es una función pura. Monta la secuencia (`"IBBP..."`), la lista de fotogramas y el resumen: número, tamaño medio y total de I, P y B; posiciones de los I; longitud de cada GOP.
+  - `encode_gop` recodifica con `libx264 -g <g> -bf <bf> -sc_threshold 0`, con `run_ffmpeg`.
+- `app/routers/video.py`:
+  - `POST /video/gop` (`response_model=VideoGopOut`) reutiliza el flujo de solo ffprobe del ex6 (`_analizar_con_ffprobe`), con un 400 nuevo para "sin fotogramas de vídeo".
+  - `POST /video/gop-encode` (`g` 1..600, `bf` 0..16, 422 fuera de rango) reutiliza `_procesar_video`.
+  - Los modelos nuevos están en `app/schemas.py`.
+- Tests: `tests/test_video_gop.py` (JSON a mano, comando parcheado y ffmpeg de verdad con `testsrc`) y `tests/test_api_video_gop.py` (endpoints, 400/422/500, OpenAPI).
+- Experimento vía la API en Docker con `media/bbb_20s.mp4`: original, `g=12,bf=0`, `g=12,bf=2`, `g=48,bf=2` y `g=250,bf=3`. Los JSON están en `results/s2/ex9/` y la tabla en `S2_RESULTS.md`. Ahí solo hay datos: el párrafo de explicación queda marcado como PENDIENTE para Julio.
+- Commits:
+  - `feat(services): read frame types and sizes and re-encode with a fixed GOP`
+  - `feat(api): add POST /video/gop and POST /video/gop-encode`
+  - `docs: document POST /video/gop and /video/gop-encode in README`
+  - `docs: add ex9 GOP explorer results`
+  - y este (`docs: add S2 ex9 section to PROMPTS.md`).
+
+### Decisiones
+
+- **Tipos de fotograma por `pict_type`, no por `key_frame`.** Las posiciones de los I y los GOP salen de `pict_type == "I"`, que es lo que pide el enunciado. `key_frame` va en cada fotograma por si se quiere comparar. Con `-sc_threshold 0` y GOP cerrado (lo normal en libx264) coinciden: lo comprueba un test.
+- **Orden de presentación.** `ffprobe -show_frames` da los fotogramas decodificados, en el orden en que se muestran. Por eso la secuencia sale `IBBP` y no `IPBB` (el orden del archivo). `n` es la posición en ese orden.
+- **El último GOP cuenta hasta el final del vídeo** (con `g=250` salen 250 y 230). Si hubiera fotogramas antes del primer I, no contarían como GOP.
+- **Tipos raros** (`?`, `SI`, `SP`, `BI`): salen en la secuencia (1 carácter por fotograma, la primera letra) y en la lista, pero el resumen solo tiene I, P y B. Ese resumen siempre tiene las tres claves, con `avg_size: null` si no hay ninguno de ese tipo.
+- **Añadí `total_size` por tipo y en total** (no lo pedía el enunciado). El tamaño del MP4 incluye el audio, y el original lleva AAC a 160 kb/s mientras que lo recodificado va a 128 kb/s. Con la suma de `pkt_size` los vídeos se pueden comparar sin el audio. En la tabla salen las dos columnas.
+- **Rangos de `/video/gop-encode`:**
+  - `g` de 1 a 600: 1 es todo I; 600 son 25 s a 24 fps, más que el recorte de 20 s.
+  - `bf` de 0 a 16: 16 es el máximo de libx264.
+  - No se limita por tiempo: 20 s de BBB tardan unos 3 s en Docker.
+- **El resto de la recodificación es como en el ex2**: CRF 23, preset medium, `yuv420p`, audio a AAC si lo hay (`-map 0:a:0?`). No se fija la calidad de otra forma, porque el enunciado solo pide cambiar `g` y `bf`.
+- **No se añade gráfica**: el *Deliver* dice "JSON o gráfica" y van los JSON completos (unos 32 KB cada uno; no hizo falta quitar la lista de fotogramas).
+- **No se cambia ningún límite.** `/video/gop` con BBB entero (14 315 fotogramas) tarda 1,7 s en Docker y devuelve un JSON de unos 1 MB.
+
+### Qué tuve que arreglar a mano
+
+### Cómo lo he verificado
+
+```text
+# --- Tests y estilo ---
+$ python -m pytest -v
+tests/test_api_video_gop.py ... 21 PASSED
+tests/test_video_gop.py ... 12 PASSED
+services/video_gop.py            44      1    98%   95
+TOTAL                          1092      6    99%
+Required test coverage of 70% reached. Total coverage: 99.45%
+======================= 575 passed, 1 skipped in 12.31s ========================
+$ flake8 app services tests
+(sin errores)
+
+# --- Local (uvicorn --port 8000, ffmpeg 9.1 del Mac) ---
+$ curl -F "file=@media/bbb_20s.mp4" localhost:8000/video/gop
+gop original: HTTP 200 32639 B 0.098303s
+IPPPPPPPPPPPIPPPPPPPPPPPIPPPPP {'I': {'count': 40, 'avg_size': 15829.0, ...}, 'P': {'count': 440, 'avg_size': 2289.1, ...}, 'B': {'count': 0, 'avg_size': None, ...}}
+$ curl -F "file=@media/bbb_20s.mp4" -F g=12 -F bf=2 localhost:8000/video/gop-encode
+gop-encode g=12 bf=2: HTTP 200 video/mp4 1051475 B 0.248374s
+$ curl ... -F g=0 -F bf=2 ...   {"detail":[{"type":"greater_than_equal","loc":["body","g"],...}]}  HTTP 422
+$ curl ... -F g=12 -F bf=20 ... {"detail":[{"type":"less_than_equal","loc":["body","bf"],...}]}   HTTP 422
+$ curl -F "file=@media/no_video.txt" .../video/gop          {"detail":"El archivo no es un vídeo válido o está corrupto."} HTTP 400
+$ curl -F "file=@media/no_video.txt" -F g=12 -F bf=2 .../video/gop-encode   (mismo 400)
+(uvicorn parado al acabar)
+
+# --- Docker (docker compose up --build -d) ---
+encode g12_bf0: HTTP 200 video/mp4 1089664 B 2.339640s
+encode g12_bf2: HTTP 200 video/mp4 1051697 B 2.627482s
+encode g48_bf2: HTTP 200 video/mp4 843713 B 3.089633s
+encode g250_bf3: HTTP 200 video/mp4 770979 B 3.094021s
+gop original: HTTP 200 32639 B 0.574810s
+gop g12_bf0: HTTP 200 32310 B 0.602578s
+gop g12_bf2: HTTP 200 32289 B 0.612747s
+gop g48_bf2: HTTP 200 32137 B 0.602962s
+gop g250_bf3: HTTP 200 32075 B 0.587790s
+no_video.txt -> 400 en los dos endpoints; g=601 -> 422
+gop bbb.mp4 completo: HTTP 200 1006088 B 1.722061s
+$ docker compose logs ffmpeg | tail
+[worker] 8484d8929d27... empieza ffmpeg (20 argumentos)   termina código=0   (gop-encode)
+[worker] af108511f425... empieza ffmpeg (11 argumentos)   termina código=0   (check_video)
+[worker] 5439b36e4651... empieza ffprobe (10 argumentos)  termina código=0   (/video/gop)
+[worker] 12389c4e7483... empieza ffprobe (10 argumentos)  termina código=1   (no_video.txt)
+$ docker compose run --rm api pytest -q tests/test_video_gop.py tests/test_api_video_gop.py --no-cov
+31 passed, 2 skipped in 4.15s   (los 2 skip: tests del service con ffmpeg local; la imagen de la API no lo tiene)
+$ docker compose down
+
+# --- Salidas comprobadas ---
+$ ffprobe -show_entries stream=codec_name,profile,width,height,has_b_frames,nb_frames
+ex9_g12_bf0.mp4:  h264,High,320,180,0,480
+ex9_g250_bf3.mp4: h264,High,320,180,2,480
+Fotogramas de t = 10 s de g12_bf0 y g250_bf3 (media/ex9_*_t10.png), mirados con Read:
+el prado con los árboles de BBB, se ven bien, sin artefactos visibles a 320x180.
+```
