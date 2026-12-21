@@ -199,6 +199,57 @@ def _procesar_video(file: UploadFile,
     return Response(content=mp4, media_type="video/mp4")
 
 
+def _analizar_con_ffprobe(file: UploadFile,
+                          analizar: Callable[[Path], dict],
+                          accion: str) -> dict:
+    """Flujo común de los endpoints que solo LEEN el archivo con ffprobe
+    y devuelven un JSON (``/video/info``).
+
+    No usa ``check_video``: si ffprobe no puede leer el archivo ya es un
+    400, y así es UNA sola llamada al worker.
+
+    Args:
+        file: Archivo subido.
+        analizar: Función del service que recibe la ruta de la entrada y
+            devuelve el dict de la respuesta.
+        accion: Qué hace ``analizar``, para el mensaje del 500.
+
+    Returns:
+        dict: Lo que devuelve ``analizar``.
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío, ffprobe no lo puede
+            leer o no tiene pista de vídeo; 500 si ffprobe no está
+            instalado o el worker no responde.
+    """
+    datos = file.file.read()
+    if not datos:
+        raise HTTPException(status_code=400, detail="El archivo está vacío.")
+
+    with ffmpeg_work_dir() as carpeta:
+        # Nombre fijo y sin extensión: ffprobe detecta el formato mirando
+        # el contenido, no el nombre que manda el cliente.
+        entrada = carpeta / "entrada"
+        entrada.write_bytes(datos)
+        try:
+            return analizar(entrada)
+        except (FFmpegTimeoutError, FileNotFoundError) as error:
+            # Culpa nuestra (worker parado o ffprobe sin instalar) -> 500.
+            # FFmpegTimeoutError va ANTES porque es un FFmpegError.
+            raise _error_500(error, accion)
+        except FFmpegError:
+            # ffprobe ha fallado leyendo el archivo -> culpa del archivo.
+            raise HTTPException(
+                status_code=400,
+                detail="El archivo no es un vídeo válido o está corrupto.",
+            )
+        except SinPistaDeVideoError:
+            raise HTTPException(
+                status_code=400,
+                detail="El archivo no tiene ninguna pista de vídeo.",
+            )
+
+
 @router.post("/resize", response_class=Response, responses=RESPUESTA_MP4)
 def resize_video_endpoint(
     file: Annotated[UploadFile, File(description="Vídeo a redimensionar "
@@ -300,32 +351,8 @@ def info_video_endpoint(
             leer o no tiene pista de vídeo; 500 si ffprobe no está
             instalado o el worker no responde.
     """
-    datos = file.file.read()
-    if not datos:
-        raise HTTPException(status_code=400, detail="El archivo está vacío.")
-
-    with ffmpeg_work_dir() as carpeta:
-        # Nombre fijo y sin extensión: ffprobe detecta el formato mirando
-        # el contenido, no el nombre que manda el cliente.
-        entrada = carpeta / "entrada"
-        entrada.write_bytes(datos)
-        try:
-            return get_video_info(entrada)
-        except (FFmpegTimeoutError, FileNotFoundError) as error:
-            # Culpa nuestra (worker parado o ffprobe sin instalar) -> 500.
-            # FFmpegTimeoutError va ANTES porque es un FFmpegError.
-            raise _error_500(error, "leer la información del vídeo")
-        except FFmpegError:
-            # ffprobe ha fallado leyendo el archivo -> culpa del archivo.
-            raise HTTPException(
-                status_code=400,
-                detail="El archivo no es un vídeo válido o está corrupto.",
-            )
-        except SinPistaDeVideoError:
-            raise HTTPException(
-                status_code=400,
-                detail="El archivo no tiene ninguna pista de vídeo.",
-            )
+    return _analizar_con_ffprobe(file, get_video_info,
+                                 "leer la información del vídeo")
 
 
 @router.post("/bbb-container", response_class=Response,
