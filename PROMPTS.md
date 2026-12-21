@@ -2075,6 +2075,19 @@ Capturas en `screenshots/p1/ex10_tests.png`, `ex10_ataques.png` y
 
 # S2 – MPEG-4 Lab
 
+> **Cómo se hicieron los ejercicios 3 a 9** (nota del orquestador). Los
+> ejercicios 1 y 2 los hizo Julio con la IA, de forma interactiva. Los ejercicios 3 a 9 los hizo un **agente trabajador**
+> (Claude Code en modo no interactivo, `claude -p`), lanzado y revisado por
+> un **agente orquestador** (otra sesión de Claude Code) que seguía estas
+> instrucciones: [`agent_logs/s2_orquestador_instrucciones.md`](agent_logs/s2_orquestador_instrucciones.md).
+> En cada ejercicio, el orquestador le mandó al trabajador el prompt (que
+> se copia literal en *Prompt*) y comprobó el resultado por su cuenta:
+> tests, flake8, Docker con BBB y los fotogramas. Lo que revisó está en
+> *Revisión del orquestador*. El log de cada trabajador está en
+> `agent_logs/exN_*.md` y el del orquestador en
+> [`agent_logs/s2_orquestador.md`](agent_logs/s2_orquestador.md).
+> Después, Julio revisó todo y escribió *Qué tuve que arreglar a mano*.
+
 ## Ejercicio 1 – Dar contexto a la IA
 
 ### Prompt
