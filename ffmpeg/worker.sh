@@ -16,6 +16,13 @@
 #      (se ve con "docker compose logs ffmpeg").
 #   7. Con SIGTERM/SIGINT (docker compose down, Ctrl+C) termina enseguida.
 #
+# S2, ex4 (ffprobe): además de <id>.job (ffmpeg) acepta <id>.probe, que se
+# ejecuta con "ffprobe <argumentos>". Si ffprobe acaba bien, su stdout se
+# deja en <id>.out (temporal + mv) ANTES del <id>.done, para que la API lo
+# lea. La EXTENSIÓN es lo único que elige el programa y solo hay dos
+# posibles (lista blanca en "procesar"): el contenido del archivo nunca
+# decide qué se ejecuta.
+#
 # Está en POSIX sh (no bash): la imagen es debian:bookworm-slim, donde
 # /bin/sh es dash. Es la única pieza del proyecto que no es Python porque
 # la imagen de FFmpeg no tiene Python y meterlo solo para este bucle la
@@ -86,11 +93,16 @@ al_recibir_senal() {
 # esto, "docker compose down" esperaría 10 s y lo mataría con SIGKILL.
 trap al_recibir_senal TERM INT
 
-# procesar RUTA_JOB: reclama y ejecuta UN trabajo.
+# procesar RUTA_TRABAJO: reclama y ejecuta UN trabajo (.job o .probe).
 procesar() {
     trabajo=$1
+    # Lista blanca: la extensión decide el programa y solo hay dos. El
     # basename quita la carpeta y el sufijo: /data/jobs/abc.job -> abc
-    id=$(basename "$trabajo" .job)
+    case $trabajo in
+        *.job)   programa=ffmpeg;  id=$(basename "$trabajo" .job) ;;
+        *.probe) programa=ffprobe; id=$(basename "$trabajo" .probe) ;;
+        *)       return 0 ;;
+    esac
     en_curso="$JOBS_DIR/$id.running"
 
     # 2) Reclamo atómico: mv es un rename(). Si otro proceso ya lo ha
@@ -121,20 +133,29 @@ procesar() {
         return 0
     fi
 
-    # 4) Ejecutar ffmpeg. -nostdin: ffmpeg no lee de la entrada estándar
-    #    (si no, podría quedarse esperando teclas como "q"). La salida
-    #    normal se tira y el stderr se guarda para el .err.
-    log "$id empieza ($# argumentos)"
+    # 4) Ejecutar el programa. El stderr se guarda para el .err.
+    #    - ffmpeg: -nostdin, no lee de la entrada estándar (si no, podría
+    #      quedarse esperando teclas como "q"). La salida normal se tira.
+    #    - ffprobe: no tiene -nostdin; se le da /dev/null como entrada. Su
+    #      stdout (el JSON) va a un temporal EN LA COLA (mismo sistema de
+    #      archivos, para que el mv de después sea atómico).
+    log "$id empieza $programa ($# argumentos)"
     stderr_tmp="$TMP_DIR/worker-$id.stderr"
-    ffmpeg -nostdin "$@" >/dev/null 2>"$stderr_tmp"
-    codigo=$?
+    salida_tmp="$JOBS_DIR/$id.out.tmp"
+    if [ "$programa" = ffmpeg ]; then
+        ffmpeg -nostdin "$@" >/dev/null 2>"$stderr_tmp"
+        codigo=$?
+    else
+        ffprobe "$@" </dev/null >"$salida_tmp" 2>"$stderr_tmp"
+        codigo=$?
+    fi
 
     # Si la API se cansó de esperar (timeout), ha borrado el .running:
     # nadie va a leer el resultado, así que no lo escribimos (no se queda
     # basura en la cola).
     if [ ! -e "$en_curso" ]; then
         log "$id termina código=$codigo (la API ya no espera: descartado)"
-        rm -f "$stderr_tmp"
+        rm -f "$stderr_tmp" "$salida_tmp"
         return 0
     fi
 
@@ -142,6 +163,11 @@ procesar() {
     #    MISMA carpeta y luego mv. La API nunca lee un .err a medias.
     resultado_tmp="$JOBS_DIR/$id.result.tmp"
     if [ "$codigo" -eq 0 ]; then
+        # ffprobe: primero el .out (completo) y DESPUÉS el .done. Cuando
+        # la API ve el .done, el .out ya está entero.
+        if [ "$programa" = ffprobe ]; then
+            mv "$salida_tmp" "$JOBS_DIR/$id.out"
+        fi
         printf '0\n' > "$resultado_tmp"
         final="$JOBS_DIR/$id.done"
     else
@@ -153,7 +179,9 @@ procesar() {
         final="$JOBS_DIR/$id.err"
     fi
     mv "$resultado_tmp" "$final"
-    rm -f "$en_curso" "$stderr_tmp"
+    # El temporal del stdout ya no existe si se ha movido al .out; si
+    # ffprobe falló (o era ffmpeg) se borra aquí.
+    rm -f "$en_curso" "$stderr_tmp" "$salida_tmp"
 
     # 6) Una línea de log por trabajo terminado.
     log "$id termina código=$codigo"
@@ -171,8 +199,9 @@ log "arrancado, vigilando $JOBS_DIR"
 # 1) Bucle principal: mientras no llegue SIGTERM/SIGINT.
 while [ "$parar" -eq 0 ]; do
     # El glob se ordena alfabéticamente. Si no hay ningún .job, el patrón
-    # se queda tal cual ("/data/jobs/*.job"), por eso el [ -e ].
-    for trabajo in "$JOBS_DIR"/*.job; do
+    # se queda tal cual ("/data/jobs/*.job"), por eso el [ -e ]. Primero
+    # los .job (ffmpeg) y luego los .probe (ffprobe).
+    for trabajo in "$JOBS_DIR"/*.job "$JOBS_DIR"/*.probe; do
         [ -e "$trabajo" ] || continue
         procesar "$trabajo"
         # Si llegó SIGTERM durante el trabajo, no empezamos otro.
