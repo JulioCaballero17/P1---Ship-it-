@@ -2754,7 +2754,7 @@ $ docker compose down
   `response_model=VideoInfoOut` (modelos nuevos en `app/schemas.py`:
   `ContainerInfoOut`, `VideoStreamInfoOut`, `AudioStreamInfoOut`).
 - **Tests**: 10 nuevos en `tests/test_ffmpeg_runner.py` (el worker falso
-  entiende `.probe`), `tests/test_video_info.py` (19) y
+  entiende `.probe`), `tests/test_video_info.py` (23) y
   `tests/test_api_video_info.py` (12).
 - **Docs**: fila en el README, nota en `docker-compose.yml`, sección del
   ex4 en `S2_RESULTS.md` con el JSON real y la explicación de cada campo.
