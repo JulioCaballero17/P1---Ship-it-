@@ -2291,3 +2291,193 @@ $ docker compose config --quiet               -> YAML válido
 (Docker Desktop estaba cerrado: "docker compose up --build" y
  "docker compose run --rm api pytest" NO se han ejecutado)
 ```
+
+## Ejercicio 2 – Resolución
+
+### Prompt
+
+~~~~markdown
+# S2 "MPEG-4 Lab" – Ejercicio 2: cambiar la resolución de un vídeo
+
+Hola! Seguimos con el S2 en este repo. Lee primero `CLAUDE.md` (arquitectura, cómo se llama a FFmpeg, convenciones, tests, git y registro) y síguelo en todo. Ignora las ramas `ex1-sin-contexto` y `ex1-con-contexto`: eran una prueba del ejercicio 1 y no se van a usar.
+
+## 1. Enunciado del ejercicio 2
+
+> **Resolution.** Create an endpoint to change the resolution of Big Buck Bunny (FFmpeg in the backend). Free interpretation: output as you want.
+> Deliver: endpoint + prompt in PROMPTS.md
+
+## 2. Qué quiero que hagas
+
+`POST /video/resize`, en un router nuevo `app/routers/video.py` (prefix `/video`, tag `video`; ahí irán también los endpoints de vídeo de los siguientes ejercicios) y un service nuevo `services/video_resize.py`.
+
+- **Entrada** (`multipart/form-data`): el vídeo, `width` y `height` (enteros, pares, con un mínimo y un máximo razonables; fuera de rango o impar → 422 con la validación de FastAPI).
+- **Salida**: un MP4 con exactamente ese tamaño, vídeo H.264 (`libx264`, `yuv420p`) y, si el vídeo de entrada tiene audio, el audio en AAC. Si la proporción pedida no es la del original, el vídeo se deforma: es lo que se pide y está bien, pero déjalo explicado en el docstring.
+- **Errores**: archivo vacío o que no es un vídeo → 400; fallo de ffmpeg o del worker → 500 (como en `image.py`).
+- **Límites** (punto abierto de `CLAUDE.md`, ya decidido): **no se cambian**. Se mantienen los 20 MB por petición y los 30 s de espera al worker. Para probar con Big Buck Bunny usaré un recorte de 20 s (`media/bbb_20s.mp4`, ~2 MB), que es también el vídeo con el que trabaja el resto del S2. Explícalo en el docstring del router.
+- **ffprobe** (el otro punto abierto): en este ejercicio **no hace falta**; no lo resuelvas todavía. Si necesitas comprobar algo del vídeo en los tests, hazlo con ffmpeg.
+- **Tests**: `tests/test_video_resize.py` (service) y `tests/test_api_video.py` (endpoint), con vídeos sintéticos cortos (`testsrc` + `sine`), nunca con Big Buck Bunny.
+- Añade el endpoint a la tabla de endpoints del `README.md`.
+- Nada más: no adelantes otros ejercicios ni toques la P1.
+
+## 3. Verificación
+
+1. `python -m pytest -v` y `flake8 app services tests`: enséñame el resumen.
+2. **En local**, con la API arrancada (`uvicorn app.main:app --reload`):
+   ```bash
+   curl -s -o media/bbb_20s_640x360.mp4 -F "file=@media/bbb_20s.mp4" -F width=640 -F height=360 http://localhost:8000/video/resize
+   ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,pix_fmt -of default=nw=1 media/bbb_20s_640x360.mp4
+   ```
+   Hazlo también con una reducción (por ejemplo 160x90) y con un caso de error (un `width` impar → 422 y un `.txt` → 400).
+3. **En Docker** (Docker Desktop está abierto): `docker compose up --build -d`, los mismos `curl` contra el contenedor, `docker compose logs ffmpeg` para ver que el trabajo lo ha hecho el worker, y `docker compose down`. Si Alpine no tuviera `libx264`, para y dímelo antes de cambiar nada.
+4. Dime qué captura tengo que hacer de `/docs` y dónde guardarla (`screenshots/s2/ex2_...png`).
+
+## 4. EXPLÍCAMELO TODO (esto es lo más importante)
+
+Como si fueras mi profe:
+
+- Qué es la resolución de un vídeo y qué hace el filtro `scale` (y `setsar`, si lo usas). Qué pasa con la relación de aspecto.
+- Cada argumento del comando de ffmpeg que montas, y por qué hay que **recodificar** (no se puede cambiar la resolución con `-c copy`).
+- Por qué ancho y alto tienen que ser pares con H.264 y `yuv420p` (enlázalo con el submuestreo de croma 4:2:0).
+- Qué hace `libx264` y qué hace el audio (por qué AAC y no copiarlo tal cual).
+- Cómo viaja la petición por el router, el service, `run_ffmpeg` y el worker de Docker.
+- 2-3 preguntas que me podría hacer el profe, con sus respuestas.
+
+## 5. Git
+
+Commits pequeños con el formato de `CLAUDE.md` (por ejemplo `feat(services): add video resize with ffmpeg`, `feat(api): add POST /video/resize`, `test: ...`, `docs: ...`). No hagas push.
+
+## 6. PROMPTS.md
+
+Debajo de lo del ejercicio 1, añade `## Ejercicio 2 – Resolución` con las mismas secciones que el 1:
+
+- **Prompt**: este prompt entero, literal, en un bloque `~~~~markdown`.
+- **Log del agente**: enlace a `agent_logs/ex2_resolution.md` (lo exporto yo).
+- **Qué hizo la IA**: resumen corto tuyo.
+- **Qué tuve que arreglar a mano**: vacío, lo relleno yo.
+- **Cómo lo he verificado**: los comandos de la sección 3 con su output real.
+
+## 7. Si algo no está claro
+
+Pregúntame antes de inventártelo.
+~~~~
+
+### Log del agente
+
+[agent_logs/ex2_resolution.md](agent_logs/ex2_resolution.md)
+
+### Qué hizo la IA
+
+- **`services/video_resize.py`**: `check_video` (ffmpeg decodifica 1
+  fotograma y lo tira, `-f null -`, para saber si es un vídeo) y
+  `resize_video` (`-map 0:v:0 -map 0:a:0? -vf scale=W:H,setsar=1 -c:v
+  libx264 -pix_fmt yuv420p -c:a aac`). Las dos pasan por `run_ffmpeg`.
+- **`app/routers/video.py`**: `POST /video/resize` (prefix `/video`, tag
+  `video`, `limitar_concurrencia`). `width` y `height` con
+  `Form(ge=16, le=..., multiple_of=2)`. Vacío → 400; si `check_video` falla
+  → 400; si falla el resize, ffmpeg no está o el worker no responde → 500.
+  Registrado en `app/main.py`.
+- **Tests**: `tests/test_video_resize.py` (13) y `tests/test_api_video.py`
+  (22), con vídeos `testsrc` + `sine`. Las funciones de `tests/helpers.py`
+  (generar el vídeo, medir el tamaño sacando un fotograma a PNG, mirar si
+  tiene audio) usan `run_ffmpeg`, así que los tests del endpoint también
+  pasan por el worker en `docker compose run api pytest`.
+- **README**: fila nueva en la tabla de endpoints.
+- `media/bbb_20s.mp4` no existía: preguntó y, con mi OK, lo hizo con
+  `ffmpeg -i media/bbb.mp4 -t 20 -c copy media/bbb_20s.mp4` (2,05 MB).
+- Primero puso el máximo en 1920x1080, porque en el Mac tardaba 16 s con
+  un solo hilo. En Docker dio **500 por timeout** (el worker tardó 59 s).
+  Midió 960x540 (16,6 s) y 1280x720 (26,7 s) y me preguntó; elegí
+  **960x540**, y lo cambió en un commit aparte (`fix:`).
+
+### Qué tuve que arreglar a mano
+
+### Cómo lo he verificado
+
+```text
+$ python -m pytest -v
+357 passed, 1 skipped, cobertura 99.32 %
+(app/routers/video.py y services/video_resize.py al 100 %;
+ el skip es test_ssim_igual_que_scikit_image, como antes)
+
+$ flake8 app services tests
+(sin errores)
+
+$ ffmpeg -i media/bbb.mp4 -t 20 -c copy media/bbb_20s.mp4
+-> 2054511 bytes, 320x180, h264 + aac, 20.01 s
+
+# --- En local (uvicorn, ffmpeg del Mac) ---
+$ curl -s -o media/bbb_20s_640x360.mp4 -F "file=@media/bbb_20s.mp4" -F width=640 -F height=360 http://localhost:8000/video/resize
+HTTP 200, 1459836 bytes, 0.55 s
+$ ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,pix_fmt -of default=nw=1 media/bbb_20s_640x360.mp4
+codec_name=h264
+width=640
+height=360
+pix_fmt=yuv420p
+
+$ curl ... -F width=160 -F height=90 ...      -> HTTP 200, 451670 bytes, 0.22 s
+$ ffprobe ... media/bbb_20s_160x90.mp4
+codec_name=h264
+width=160
+height=90
+pix_fmt=yuv420p
+$ ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of default=nw=1 media/bbb_20s_160x90.mp4
+codec_name=aac
+
+$ curl ... -F width=641 -F height=360 ...
+{"detail":[{"type":"multiple_of","loc":["body","width"],"msg":"Input should be a multiple of 2","input":"641","ctx":{"multiple_of":2}}]}
+HTTP 422
+$ curl ... -F "file=@no_video.txt" -F width=640 -F height=360 ...
+{"detail":"El archivo no es un vídeo válido o está corrupto."}
+HTTP 400
+$ curl ... -F "file=@media/bbb.mp4" (BBB entero, 62 MB) ...
+{"detail": "El archivo es demasiado grande (máximo 20 MB)."}
+HTTP 413
+
+# --- En Docker (docker compose up --build -d) ---
+$ docker run --rm practice1-ffmpeg -hide_banner -encoders | grep -E " libx264 | aac "
+ V....D libx264   libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (codec h264)
+ A....D aac       AAC (Advanced Audio Coding)
+
+# Primer intento, con máximo 1920x1080:
+$ curl ... -F width=1920 -F height=1080 ...   -> HTTP 500, 30.55 s (timeout)
+worker: ... empieza 15:21:59 ... termina 15:22:58 código=0 (la API ya no espera: descartado)
+$ curl ... -F width=960 -F height=540 ...     -> HTTP 200, 16.6 s
+$ curl ... -F width=1280 -F height=720 ...    -> HTTP 200, 26.7 s
+(=> máximo cambiado a 960x540, imágenes reconstruidas)
+
+$ curl ... -F width=640 -F height=360 ...     -> HTTP 200, 1459801 bytes, 7.67 s
+$ ffprobe ... media/bbb_20s_640x360.mp4       -> h264, 640, 360, yuv420p
+$ curl ... -F width=160 -F height=90 ...      -> HTTP 200, 451846 bytes, 1.72 s
+$ ffprobe ... media/bbb_20s_160x90.mp4        -> h264, 160, 90, yuv420p (audio: aac)
+$ curl ... -F width=960 -F height=540 ...     -> HTTP 200, 2242078 bytes, 16.96 s
+$ ffprobe ... media/bbb_20s_960x540.mp4       -> h264, 960, 540, yuv420p
+$ curl ... -F width=641 -F height=360 ...     -> HTTP 422 (multiple_of)
+$ curl ... -F width=1280 -F height=720 ...    -> HTTP 422 ("less than or equal to 960" / "540")
+$ curl ... -F "file=@no_video.txt" ...        -> HTTP 400 "El archivo no es un vídeo válido o está corrupto."
+
+$ docker compose logs ffmpeg
+ffmpeg-1  | 2026-12-21T15:25:21Z [worker] arrancado, vigilando /data/jobs
+ffmpeg-1  | 2026-12-21T15:25:23Z [worker] 73f9259e58b14e11a228539a9e25b958 empieza (11 argumentos)
+ffmpeg-1  | 2026-12-21T15:25:23Z [worker] 73f9259e58b14e11a228539a9e25b958 termina código=0
+ffmpeg-1  | 2026-12-21T15:25:23Z [worker] 9306c428bfbf4cd493d39c7fd1855bb8 empieza (16 argumentos)
+ffmpeg-1  | 2026-12-21T15:25:30Z [worker] 9306c428bfbf4cd493d39c7fd1855bb8 termina código=0
+ffmpeg-1  | 2026-12-21T15:25:31Z [worker] c3a5ec5142c441c0b1cc1e977897f4ff empieza (11 argumentos)
+ffmpeg-1  | 2026-12-21T15:25:31Z [worker] c3a5ec5142c441c0b1cc1e977897f4ff termina código=0
+ffmpeg-1  | 2026-12-21T15:25:31Z [worker] 82e65c3a465f4abc8f4cdb558fbd9542 empieza (16 argumentos)
+ffmpeg-1  | 2026-12-21T15:25:32Z [worker] 82e65c3a465f4abc8f4cdb558fbd9542 termina código=0
+ffmpeg-1  | 2026-12-21T15:25:32Z [worker] db33a1d7cec346d0afedff33efe998f3 empieza (11 argumentos)
+ffmpeg-1  | 2026-12-21T15:25:32Z [worker] db33a1d7cec346d0afedff33efe998f3 termina código=0
+ffmpeg-1  | 2026-12-21T15:25:33Z [worker] 41ea884f99ab4da98a8789ae010caf03 empieza (16 argumentos)
+ffmpeg-1  | 2026-12-21T15:25:49Z [worker] 41ea884f99ab4da98a8789ae010caf03 termina código=0
+ffmpeg-1  | 2026-12-21T15:25:49Z [worker] 6a4d22b5b7d449dab3d6f39d3aebdcd5 empieza (11 argumentos)
+ffmpeg-1  | 2026-12-21T15:25:49Z [worker] 6a4d22b5b7d449dab3d6f39d3aebdcd5 termina código=183
+(11 argumentos = check_video, 16 = resize_video; el código 183 es el .txt.
+ Los 422 no llegan al worker.)
+
+$ docker compose run --rm api pytest
+330 passed, 28 skipped, cobertura 99 %
+(los 28 skips son los tests que necesitan ffmpeg en el contenedor de la
+ API, que no lo tiene; los del endpoint se ejecutan a través del worker)
+
+$ docker compose down
+```
