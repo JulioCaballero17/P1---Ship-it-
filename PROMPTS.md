@@ -3652,7 +3652,58 @@ screenshots/s2/ex7_mv_ghost_crf.png  CRF 23 / CRF 18 / sin recodificar en un fot
 
 ### Prompt
 
-<!-- PROMPT_EX8 -->
+~~~~markdown
+# S2 "MPEG-4 Lab" – instrucciones comunes (léelas antes del ejercicio)
+
+Estás trabajando en el repo de Julio (P1 + S2). Lee primero `CLAUDE.md` y síguelo en todo (arquitectura, `run_ffmpeg` + `ffmpeg_work_dir`, convenciones, tests, git, registro). Fíjate también en cómo están hechos los ejercicios 1 y 2 del S2 (`app/routers/video.py`, `services/video_resize.py`, sus tests y sus secciones de `PROMPTS.md`) y sigue el mismo estilo.
+
+**Modo no interactivo.** Te ha lanzado otro agente (el orquestador) con `claude -p`: **no puedes hacer preguntas** y nadie va a contestar. Si algo no está claro, elige la opción más simple que cumpla el enunciado, sigue adelante y apunta la decisión en la sección *Decisiones* de `PROMPTS.md` (ver abajo). Si algo es imposible (por ejemplo, a FFmpeg le falta un códec), no lo escondas: hazlo lo mejor posible y explícalo.
+
+**Reglas fijas:**
+
+- Rama `Julio-Caballero`. **No hagas push, no cambies de rama, no toques `main`** ni las ramas `ex1-*`.
+- Vídeos: `media/bbb.mp4` (Big Buck Bunny completo, 320x180, 24 fps, H.264 Constrained Baseline + AAC estéreo, 62 MB, ~10 min) y `media/bbb_20s.mp4` (sus 20 primeros segundos, 2 MB). **Nunca se suben**; todo lo que generes para probar va en `media/` (está ignorada). Los tests usan vídeos sintéticos (`testsrc`, `sine`), nunca BBB.
+- Límites actuales: 20 MB por petición (`MAX_UPLOAD_BYTES`), 30 s de espera al worker (`FFMPEG_TIMEOUT`), worker con 1 CPU. No los cambies salvo que el ejercicio lo diga.
+- No adelantes otros ejercicios ni toques la P1 salvo lo que pida el ejercicio.
+- Commits pequeños con el formato de `CLAUDE.md`, añadiendo los archivos por su nombre (nunca `git add -A`, nunca `.coverage`).
+
+**Verificación obligatoria** (pon los comandos y su output real en *Cómo lo he verificado*):
+
+1. `python -m pytest -v` (resumen) y `flake8 app services tests`.
+2. En local: `uvicorn app.main:app --port 8000` en segundo plano, `curl` reales con `media/bbb_20s.mp4` (o lo que pida el ejercicio) y al menos un caso de error. **Para uvicorn al acabar** (Docker usa el mismo puerto).
+3. En Docker (Docker Desktop está abierto): `docker compose up --build -d`, los mismos `curl`, `docker compose logs ffmpeg | tail` para ver que lo ha hecho el worker, y `docker compose down`.
+4. Si el resultado es un vídeo o una imagen, **míralo tú**: extrae uno o varios fotogramas a PNG con ffmpeg (en `media/`) y ábrelos con la herramienta Read para comprobar que se ve lo que tiene que verse.
+
+**Documentación:**
+
+- `S2_RESULTS.md` (en la raíz; créalo si no existe, con un título `# S2 – MPEG-4 Lab: resultados`): añade una sección `## Ejercicio N – <nombre>` con lo que pide el *Deliver* del enunciado (tablas, JSON de ejemplo, salidas de ffprobe, rutas de capturas…).
+- Capturas o fotogramas que sirvan de prueba: `screenshots/s2/exN_<nombre>.png` (PNG pequeños, sí se suben).
+- `PROMPTS.md`: al final, `## Ejercicio N – <nombre>` con estas subsecciones, en este orden:
+  - `### Prompt` → escribe **solo** la línea `<!-- PROMPT_EXN -->` (con el número del ejercicio). El orquestador la sustituye por el prompt literal.
+  - `### Log del agente` → enlace a `agent_logs/exN_<nombre>.md` (lo genera el orquestador; usa el nombre que te indica el ejercicio).
+  - `### Qué hizo la IA` → resumen corto tuyo.
+  - `### Decisiones` → las que has tomado tú sin poder preguntar, con el porqué.
+  - `### Qué tuve que arreglar a mano` → **vacío** (lo escribe Julio).
+  - `### Cómo lo he verificado` → comandos con su output real.
+
+**Al terminar**, tu último mensaje tiene que tener: (1) resumen de lo hecho y de los commits, (2) problemas o dudas que quedan, y (3) **EXPLÍCAMELO TODO**: explicación como profe de los conceptos del ejercicio (qué es, cada argumento de FFmpeg, por qué), enlazada con la teoría de codificación de vídeo, y 2-3 preguntas que le podría hacer el profe a Julio, con respuesta. Julio la estudiará desde el log.
+
+---
+# Ejercicio 8 – Histograma YUV
+
+> **YUV histogram.** Create an endpoint that outputs a video showing the YUV histogram. Hint: FFmpeg histogram filter.
+> Deliver: endpoint + a screenshot of the result
+
+## Qué quiero
+
+- `POST /video/histogram` en `app/routers/video.py`, service `services/video_histogram.py`. Entrada: el vídeo; salida: MP4 (H.264, `yuv420p`) donde se ve **el vídeo original y, al lado o debajo, su histograma YUV** (filtro `histogram`, modo `levels`, con las tres componentes Y, U y V). Si combinar las dos cosas (`split` + `histogram` + `scale`/`pad` + `hstack`/`vstack`) da problemas, como mínimo el vídeo del histograma solo, explicándolo.
+- Ten en cuenta que `histogram` trabaja en el formato de píxel de entrada: asegúrate de que lo que se dibuja son Y, U, V (no R, G, B) y explícalo. Dimensiones pares para `yuv420p`.
+- Errores como en los demás. Que funcione en Docker.
+- **Captura del resultado**: extrae un fotograma representativo (con color, no del título negro) a `screenshots/s2/ex8_histogram.png`, míralo con Read y comprueba que se ven el vídeo y las tres gráficas. En `S2_RESULTS.md`, Ejercicio 8: la captura, el comando y cómo se lee el histograma (qué significa la forma de Y, por qué U y V están concentradas alrededor de 128 en un vídeo poco saturado…).
+- Tests.
+
+Log: `agent_logs/ex8_histogram.md`.
+~~~~
 
 ### Log del agente
 
@@ -3737,6 +3788,24 @@ screenshots/s2/ex7_mv_ghost_crf.png  CRF 23 / CRF 18 / sin recodificar en un fot
   `hstack` falla sin `setsar=1`. Lo probé, no falla, y lo cambié por el
   motivo real: sin `setsar`, el MP4 heredaría un SAR no cuadrado y el
   reproductor estiraría todo.
+
+### Revisión del orquestador
+
+He revisado el trabajo del agente trabajador sin fiarme de su resumen:
+
+- **Commits**: 6 commits pequeños: service, endpoint, tests, README, resultados con captura y `PROMPTS.md`.
+- **Git**: limpio salvo `.coverage`; ningún vídeo ni audio en git.
+- **Tests y estilo**: `python -m pytest -q` → `542 passed, 1 skipped`; `flake8 app services tests` sin errores.
+- **Docker con BBB**: `curl -F file=@media/bbb_20s.mp4 localhost:8000/video/histogram` → `200`, 2 454 495 B en 10,3 s; `ffprobe`: `h264, 896x360, yuv420p`. Un archivo de texto → `400`. Después, `docker compose down`.
+- **Prueba visual**: he extraído yo el fotograma de t = 12 s de la salida de Docker y he mirado también `screenshots/s2/ex8_histogram.png`. En los dos se ve el vídeo a la izquierda (640x360) y a la derecha las tres gráficas. Debajo de cada una va su barra de referencia: gris para Y, verde→violeta para U y verde→rosa para V. Esas barras confirman que se dibujan Y, U y V y no R, G, B. En el fotograma de la hierba, U y V salen estrechas y cerca del centro (128), como se espera en un vídeo poco saturado.
+- **Documentación**: `S2_RESULTS.md` tiene la captura, el comando y cómo se lee el histograma; `PROMPTS.md` tiene las subsecciones en orden, con *Qué tuve que arreglar a mano* vacío.
+
+**Qué le he devuelto:** nada; no ha hecho falta ninguna ronda de corrección.
+
+**Pendiente o dudoso (para Julio):**
+
+- **Duración máxima en Docker**: 20 s de BBB tardan unos 10 s. Con unos 60 s o más se pasa de los 30 s de espera al worker y da 500. No se han cambiado límites; está apuntado en el README y en `S2_RESULTS.md`.
+- El vídeo se escala siempre a 640x360 (BBB es 320x180) para que las gráficas se vean bien, y la salida va sin audio. Son decisiones del trabajador, apuntadas en *Decisiones*.
 
 ### Qué tuve que arreglar a mano
 
