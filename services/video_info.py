@@ -94,7 +94,11 @@ def probe(input_path: str | Path) -> dict[str, Any]:
     return json.loads(salida)
 
 
-def _a_int(valor: Any) -> int | None:
+# a_int y texto son públicas (sin "_") porque también las usa
+# services/video_tracks.py (ex6): así no se duplica la conversión de los
+# valores de ffprobe.
+
+def a_int(valor: Any) -> int | None:
     """``"656143"`` o ``656143`` -> ``656143``; falta o ``"N/A"`` -> None."""
     try:
         return int(valor)
@@ -129,12 +133,12 @@ def _fps(fraccion: Any) -> float | None:
     return round(float(valor), DECIMALES_FPS)
 
 
-def _texto(valor: Any) -> str | None:
+def texto(valor: Any) -> str | None:
     """Un texto de ffprobe, o None si falta, está vacío o es ``"N/A"``."""
     if valor is None:
         return None
-    texto = str(valor)
-    return None if texto in ("", "N/A", "unknown") else texto
+    cadena = str(valor)
+    return None if cadena in ("", "N/A", "unknown") else cadena
 
 
 def _primera(streams: list[dict], tipo: str) -> dict | None:
@@ -168,39 +172,39 @@ def summarize(datos: dict[str, Any]) -> dict[str, Any]:
                                    "vídeo")
     audio = _primera(streams, "audio")
 
-    nivel = _a_int(video.get("level"))
+    nivel = a_int(video.get("level"))
     if nivel == NIVEL_DESCONOCIDO:
         nivel = None
 
     return {
         "container": {
-            "format_name": _texto(formato.get("format_name")),
-            "format_long_name": _texto(formato.get("format_long_name")),
+            "format_name": texto(formato.get("format_name")),
+            "format_long_name": texto(formato.get("format_long_name")),
             "duration_s": _a_float(formato.get("duration"),
                                    DECIMALES_DURACION),
-            "size_bytes": _a_int(formato.get("size")),
-            "bit_rate": _a_int(formato.get("bit_rate")),
+            "size_bytes": a_int(formato.get("size")),
+            "bit_rate": a_int(formato.get("bit_rate")),
             # Si el formato no lo dice, contamos las pistas nosotros.
-            "nb_streams": _a_int(formato.get("nb_streams", len(streams))),
+            "nb_streams": a_int(formato.get("nb_streams", len(streams))),
         },
         "video": {
-            "codec_name": _texto(video.get("codec_name")),
-            "codec_long_name": _texto(video.get("codec_long_name")),
-            "profile": _texto(video.get("profile")),
+            "codec_name": texto(video.get("codec_name")),
+            "codec_long_name": texto(video.get("codec_long_name")),
+            "profile": texto(video.get("profile")),
             "level": nivel,
-            "width": _a_int(video.get("width")),
-            "height": _a_int(video.get("height")),
+            "width": a_int(video.get("width")),
+            "height": a_int(video.get("height")),
             "fps": _fps(video.get("avg_frame_rate")),
-            "pix_fmt": _texto(video.get("pix_fmt")),
-            "bit_rate": _a_int(video.get("bit_rate")),
-            "nb_frames": _a_int(video.get("nb_frames")),
+            "pix_fmt": texto(video.get("pix_fmt")),
+            "bit_rate": a_int(video.get("bit_rate")),
+            "nb_frames": a_int(video.get("nb_frames")),
         },
         "audio": None if audio is None else {
-            "codec_name": _texto(audio.get("codec_name")),
-            "sample_rate": _a_int(audio.get("sample_rate")),
-            "channels": _a_int(audio.get("channels")),
-            "channel_layout": _texto(audio.get("channel_layout")),
-            "bit_rate": _a_int(audio.get("bit_rate")),
+            "codec_name": texto(audio.get("codec_name")),
+            "sample_rate": a_int(audio.get("sample_rate")),
+            "channels": a_int(audio.get("channels")),
+            "channel_layout": texto(audio.get("channel_layout")),
+            "bit_rate": a_int(audio.get("bit_rate")),
         },
     }
 
