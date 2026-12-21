@@ -1,6 +1,7 @@
 """Router de vídeo (S2 – MPEG-4 Lab): ``POST /video/resize`` (ex2),
 ``POST /video/chroma`` (ex3), ``POST /video/info`` (ex4),
-``POST /video/bbb-container`` (ex5) y ``POST /video/tracks`` (ex6).
+``POST /video/bbb-container`` (ex5), ``POST /video/tracks`` (ex6) y
+``POST /video/motion-vectors`` (ex7).
 
 Aquí irán todos los endpoints de vídeo del S2. Igual que ``image.py``, el
 router no monta comandos de ffmpeg (eso es ``services/video_resize.py`` y
@@ -27,6 +28,11 @@ y audio y que ``start`` caiga dentro del vídeo.
 pistas tiene el archivo y el tipo y códec de cada una
 (``services/video_tracks.py``). Comparte con ``/video/info`` el flujo de
 "solo ffprobe" (``_analizar_con_ffprobe``) y sus errores.
+
+``/video/motion-vectors`` (ex7) devuelve un MP4 (H.264, sin audio) con los
+macroblocks y los vectores de movimiento del original dibujados encima
+(``services/video_motion.py``). Usa el mismo flujo que ``/video/resize``
+(``_procesar_video``).
 
 Límites (punto abierto de ``CLAUDE.md``; en el ex2 se mantuvieron los de
 las imágenes y en el ex5 se añadió uno propio para el tamaño):
@@ -82,6 +88,7 @@ from services.video_container import (InicioFueraDelVideoError,
                                       SinPistaDeAudioError,
                                       VideoIlegibleError, make_bbb_container)
 from services.video_info import SinPistaDeVideoError, get_video_info
+from services.video_motion import draw_motion_vectors
 from services.video_resize import check_video, resize_video
 from services.video_tracks import SinPistasError, count_tracks
 
@@ -114,6 +121,15 @@ RESPUESTA_MP4_CONTENEDOR = {
         "description": "MP4 de 20 s con 4 pistas: el vídeo original "
                        "copiado (sin recodificar) + audio AAC mono + MP3 "
                        "estéreo 96 kb/s + AC3 estéreo 192 kb/s.",
+    },
+}
+
+RESPUESTA_MP4_MOVIMIENTO = {
+    200: {
+        "content": {"video/mp4": {}},
+        "description": "El vídeo en MP4 (H.264, sin audio) con la rejilla "
+                       "de macroblocks y los vectores de movimiento "
+                       "dibujados.",
     },
 }
 
@@ -472,3 +488,36 @@ def tracks_video_endpoint(
     """
     return _analizar_con_ffprobe(file, count_tracks,
                                  "contar las pistas del archivo")
+
+
+@router.post("/motion-vectors", response_class=Response,
+             responses=RESPUESTA_MP4_MOVIMIENTO)
+def motion_vectors_endpoint(
+    file: Annotated[UploadFile, File(description="Vídeo H.264 (o MPEG-2, "
+                                                 "MPEG-4 Part 2...), "
+                                                 "p. ej. un recorte de "
+                                                 "Big Buck Bunny.")],
+) -> Response:
+    """Dibuja sobre el vídeo sus macroblocks y sus vectores de movimiento
+    y lo devuelve en MP4 (H.264, sin audio).
+
+    Los vectores son los que guardó el encoder del vídeo original (el
+    decoder los exporta y el filtro ``codecview`` los pinta); un bloque
+    quieto sale como un punto. La rejilla es la de los macroblocks de
+    16x16 que exporta el decoder de H.264 (no su partición interna).
+    Con códecs que no exportan vectores (HEVC, VP9, AV1) sale solo el
+    vídeo, sin flechas. Ver ``services/video_motion.py``.
+
+    Args:
+        file: Vídeo subido (como mucho 100 MB, pero tiene que procesarse
+            en menos de 30 s: con 320x180 unos 20 s de vídeo).
+
+    Returns:
+        Response: El MP4 (``video/mp4``), del mismo tamaño que la entrada.
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
+            si ffmpeg falla, no está instalado o el worker no responde.
+    """
+    return _procesar_video(file, draw_motion_vectors,
+                           "dibujar los vectores de movimiento")
