@@ -17,6 +17,7 @@ Se comunican por un volumen compartido, no por la red. Abajo está el diagrama.
 | `POST /color/rgb-to-yuv` | Convierte un color RGB a YUV (YCbCr de JPEG) | JSON `r`, `g`, `b` (0..255) | JSON `y`, `u`, `v` |
 | `POST /image/resize` | Hace la imagen N veces más pequeña (con ffmpeg) | imagen + `factor` (2..16) | PNG |
 | `POST /image/chroma` | Pasa la imagen por 4:4:4, 4:2:2 o 4:2:0 (con ffmpeg) | imagen + `mode` | PNG |
+| `POST /video/resize` | Cambia la resolución de un vídeo (con ffmpeg, H.264 + AAC) | vídeo + `width` y `height` (pares, 2..4096) | MP4 |
 | `POST /jpeg/encode` | Nuestro mini-JPEG del S1 (en gris): tamaño estimado y PSNR | imagen + `q` (1..100, por defecto 50) | JSON |
 | `POST /battle` | JPEG vs JPEG 2000 con un tamaño máximo: PSNR y SSIM de cada uno | imagen + `target_bytes` (500..20 000 000) | JSON |
 
