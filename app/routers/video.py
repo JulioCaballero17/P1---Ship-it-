@@ -1,0 +1,163 @@
+"""Router de vídeo (S2 – MPEG-4 Lab): ``POST /video/resize``.
+
+Aquí irán todos los endpoints de vídeo del S2. Igual que ``image.py``, el
+router no monta comandos de ffmpeg (eso es ``services/video_resize.py``):
+
+1. Lee la subida; si está vacía -> 400.
+2. La guarda en la carpeta de ``ffmpeg_work_dir()`` con un nombre fijo.
+3. Comprueba con ffmpeg que es un vídeo (``check_video``); si no -> 400.
+4. Cambia la resolución (``resize_video``) y devuelve el MP4.
+5. Si ffmpeg falla, no está instalado o el worker no responde -> 500.
+
+Límites (punto abierto de ``CLAUDE.md``, decidido en el ex2: NO se
+cambian). Se mantienen los de las imágenes de la P1:
+
+- **20 MB por petición** (``MAX_UPLOAD_BYTES``, middleware ``LimiteCuerpo``
+  de ``app/limites.py``): un vídeo más grande recibe 413 antes de llegar
+  aquí. Big Buck Bunny entero (``media/bbb.mp4``, ~62 MB) NO cabe; para
+  probar se usa un recorte de 20 s (``media/bbb_20s.mp4``, ~2 MB), que es
+  también el vídeo con el que trabaja el resto del S2.
+- **30 s de espera al worker** (``FFMPEG_TIMEOUT``) por cada ejecución de
+  ffmpeg. Con el recorte de 20 s (320x180), incluso la salida más grande
+  permitida (1920x1080) se codifica en menos tiempo con 1 CPU.
+- Como mucho ``MAX_PESADAS`` peticiones pesadas a la vez (503 si no).
+
+``comprobar_pixeles`` (el límite de 4 megapíxeles de las imágenes) no se
+usa: Pillow no abre un vídeo, así que no haría nada. El tamaño de SALIDA
+está limitado por ``width`` <= 1920 y ``height`` <= 1080.
+
+Fuentes:
+    - Request Forms and Files:
+      https://fastapi.tiangolo.com/tutorial/request-forms-and-files/
+    - Validaciones numéricas (``ge``, ``le``, ``multiple_of``):
+      https://fastapi.tiangolo.com/tutorial/path-params-numeric-validations/
+      https://docs.pydantic.dev/latest/concepts/fields/#numeric-constraints
+    - Custom Response (``Response`` con ``media_type``):
+      https://fastapi.tiangolo.com/advanced/custom-response/
+    - Documentar la respuesta como ``video/mp4`` en OpenAPI:
+      https://fastapi.tiangolo.com/advanced/additional-responses/#additional-media-types-for-the-main-response
+    - Handling Errors (``HTTPException``):
+      https://fastapi.tiangolo.com/tutorial/handling-errors/
+    - Bigger Applications (``APIRouter``):
+      https://fastapi.tiangolo.com/tutorial/bigger-applications/
+"""
+
+from typing import Annotated
+
+from fastapi import (APIRouter, Depends, File, Form, HTTPException,
+                     UploadFile)
+from fastapi.responses import Response
+
+from app.limites import limitar_concurrencia
+from services.ffmpeg_runner import (FFmpegError, FFmpegTimeoutError,
+                                    ffmpeg_work_dir)
+from services.video_resize import check_video, resize_video
+
+# prefix="/video": las rutas quedan como /video/resize.
+# tags=["video"]: en /docs salen juntas bajo "video".
+# Procesa archivos -> como mucho MAX_PESADAS a la vez (app/limites.py).
+router = APIRouter(prefix="/video", tags=["video"],
+                   dependencies=[Depends(limitar_concurrencia)])
+
+# Para /docs y /openapi.json: la respuesta 200 es un MP4 (no JSON).
+RESPUESTA_MP4 = {
+    200: {
+        "content": {"video/mp4": {}},
+        "description": "El vídeo con la nueva resolución, en MP4 "
+                       "(H.264 + AAC).",
+    },
+}
+
+# Límites de ancho y alto. Mínimo 16: menos no tiene sentido para ver un
+# vídeo. Máximo Full HD (1920x1080): medido en el ex2, el recorte de 20 s
+# de Big Buck Bunny a 1920x1080 tarda ~16 s con un solo hilo, dentro de los
+# 30 s de espera al worker (que tiene 1 CPU).
+ANCHO_MIN, ANCHO_MAX = 16, 1920
+ALTO_MIN, ALTO_MAX = 16, 1080
+
+
+def _error_500(error: Exception) -> HTTPException:
+    """Traduce un fallo de ffmpeg (o del worker) en un 500 con un mensaje
+    claro, como en ``image.py``.
+
+    Args:
+        error: La excepción que ha lanzado el service.
+
+    Returns:
+        La ``HTTPException`` 500 que hay que lanzar.
+    """
+    # FFmpegTimeoutError va ANTES porque es una subclase de FFmpegError.
+    if isinstance(error, FFmpegTimeoutError):
+        detalle = ("El worker de ffmpeg no responde (timeout). ¿Está "
+                   "arrancado el contenedor de ffmpeg?")
+    elif isinstance(error, FileNotFoundError):
+        detalle = "ffmpeg no está instalado en la máquina donde corre la API."
+    else:
+        detalle = "ffmpeg falló al cambiar la resolución del vídeo."
+    return HTTPException(status_code=500, detail=detalle)
+
+
+@router.post("/resize", response_class=Response, responses=RESPUESTA_MP4)
+def resize_video_endpoint(
+    file: Annotated[UploadFile, File(description="Vídeo a redimensionar "
+                                                 "(MP4, MKV, MOV...).")],
+    width: Annotated[int, Form(ge=ANCHO_MIN, le=ANCHO_MAX, multiple_of=2,
+                               description="Ancho de salida en píxeles, "
+                                           "par (16..1920).")],
+    height: Annotated[int, Form(ge=ALTO_MIN, le=ALTO_MAX, multiple_of=2,
+                                description="Alto de salida en píxeles, "
+                                            "par (16..1080).")],
+) -> Response:
+    """Cambia la resolución del vídeo a ``width`` x ``height`` exactos y lo
+    devuelve en MP4 (H.264 ``yuv420p`` y, si tiene audio, AAC).
+
+    Si la proporción pedida no es la del original, el vídeo se deforma
+    (no se recorta ni se añaden bandas negras).
+
+    Args:
+        file: Vídeo subido (como mucho 20 MB).
+        width: Ancho, par, 16..1920 (si no, 422).
+        height: Alto, par, 16..1080 (si no, 422).
+
+    Returns:
+        Response: El MP4 (``video/mp4``).
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
+            si ffmpeg falla, no está instalado o el worker no responde.
+    """
+    # Endpoint "def" (no async): FastAPI lo ejecuta en un hilo, así que
+    # leer el archivo y esperar a ffmpeg no bloquea al resto de la API.
+    datos = file.file.read()
+    if not datos:
+        raise HTTPException(status_code=400, detail="El archivo está vacío.")
+
+    with ffmpeg_work_dir() as carpeta:
+        # Nombres fijos, nunca el del cliente. La entrada no lleva
+        # extensión: ffmpeg detecta el formato mirando el contenido. La
+        # salida sí (.mp4 -> contenedor MP4).
+        entrada = carpeta / "entrada"
+        salida = carpeta / "salida.mp4"
+        entrada.write_bytes(datos)
+
+        # 1) ¿Es un vídeo? Un FFmpegError aquí es culpa del archivo -> 400.
+        #    Pero si el worker no responde o falta ffmpeg, es nuestro -> 500.
+        try:
+            check_video(entrada)
+        except (FFmpegTimeoutError, FileNotFoundError) as error:
+            raise _error_500(error)
+        except FFmpegError:
+            raise HTTPException(
+                status_code=400,
+                detail="El archivo no es un vídeo válido o está corrupto.",
+            )
+
+        # 2) Cambiar la resolución. Aquí cualquier fallo es un 500.
+        try:
+            resize_video(entrada, salida, width, height)
+        except (FFmpegError, FileNotFoundError) as error:
+            raise _error_500(error)
+
+        # Leer DENTRO del "with": al salir, la carpeta se borra.
+        mp4 = salida.read_bytes()
+    return Response(content=mp4, media_type="video/mp4")
