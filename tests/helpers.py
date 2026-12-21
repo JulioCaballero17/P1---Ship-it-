@@ -112,3 +112,32 @@ def tiene_audio(mp4: bytes) -> bool:
         except FFmpegError:
             return False
         return True
+
+
+# --- S2, ex3: croma de un vídeo ---------------------------------------------
+
+def bytes_por_pixel(mp4: bytes) -> float:
+    """Bytes por píxel del primer fotograma SIN comprimir, en el formato
+    de píxel con el que está codificado el vídeo.
+
+    ffmpeg decodifica 1 fotograma y lo guarda en crudo (``-f rawvideo``);
+    sin ``-pix_fmt`` se queda en el formato del vídeo (yuv444p, yuv422p o
+    yuv420p). Dividiendo su tamaño por ancho x alto salen 3, 2 o 1,5
+    bytes por píxel. Así se sabe el croma sin ffprobe, y pasa por
+    ``run_ffmpeg`` (funciona también con el worker de Docker).
+
+    Args:
+        mp4: Bytes del vídeo.
+
+    Returns:
+        Bytes por píxel (3.0 = 4:4:4, 2.0 = 4:2:2, 1.5 = 4:2:0).
+    """
+    ancho, alto = tamano_del_video(mp4)
+    with ffmpeg_work_dir() as carpeta:
+        entrada = carpeta / "video"
+        crudo = carpeta / "fotograma.yuv"
+        entrada.write_bytes(mp4)
+        run_ffmpeg(["-y", "-i", str(entrada), "-frames:v", "1",
+                    "-f", "rawvideo", str(crudo)],
+                   context="al sacar un fotograma en crudo")
+        return crudo.stat().st_size / (ancho * alto)
