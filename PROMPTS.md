@@ -2972,7 +2972,67 @@ $ docker compose down
 
 ### Prompt
 
-<!-- PROMPT_EX5 -->
+~~~~markdown
+# S2 "MPEG-4 Lab" – instrucciones comunes (léelas antes del ejercicio)
+
+Estás trabajando en el repo de Julio (P1 + S2). Lee primero `CLAUDE.md` y síguelo en todo (arquitectura, `run_ffmpeg` + `ffmpeg_work_dir`, convenciones, tests, git, registro). Fíjate también en cómo están hechos los ejercicios 1 y 2 del S2 (`app/routers/video.py`, `services/video_resize.py`, sus tests y sus secciones de `PROMPTS.md`) y sigue el mismo estilo.
+
+**Modo no interactivo.** Te ha lanzado otro agente (el orquestador) con `claude -p`: **no puedes hacer preguntas** y nadie va a contestar. Si algo no está claro, elige la opción más simple que cumpla el enunciado, sigue adelante y apunta la decisión en la sección *Decisiones* de `PROMPTS.md` (ver abajo). Si algo es imposible (por ejemplo, a FFmpeg le falta un códec), no lo escondas: hazlo lo mejor posible y explícalo.
+
+**Reglas fijas:**
+
+- Rama `Julio-Caballero`. **No hagas push, no cambies de rama, no toques `main`** ni las ramas `ex1-*`.
+- Vídeos: `media/bbb.mp4` (Big Buck Bunny completo, 320x180, 24 fps, H.264 Constrained Baseline + AAC estéreo, 62 MB, ~10 min) y `media/bbb_20s.mp4` (sus 20 primeros segundos, 2 MB). **Nunca se suben**; todo lo que generes para probar va en `media/` (está ignorada). Los tests usan vídeos sintéticos (`testsrc`, `sine`), nunca BBB.
+- Límites actuales: 20 MB por petición (`MAX_UPLOAD_BYTES`), 30 s de espera al worker (`FFMPEG_TIMEOUT`), worker con 1 CPU. No los cambies salvo que el ejercicio lo diga.
+- No adelantes otros ejercicios ni toques la P1 salvo lo que pida el ejercicio.
+- Commits pequeños con el formato de `CLAUDE.md`, añadiendo los archivos por su nombre (nunca `git add -A`, nunca `.coverage`).
+
+**Verificación obligatoria** (pon los comandos y su output real en *Cómo lo he verificado*):
+
+1. `python -m pytest -v` (resumen) y `flake8 app services tests`.
+2. En local: `uvicorn app.main:app --port 8000` en segundo plano, `curl` reales con `media/bbb_20s.mp4` (o lo que pida el ejercicio) y al menos un caso de error. **Para uvicorn al acabar** (Docker usa el mismo puerto).
+3. En Docker (Docker Desktop está abierto): `docker compose up --build -d`, los mismos `curl`, `docker compose logs ffmpeg | tail` para ver que lo ha hecho el worker, y `docker compose down`.
+4. Si el resultado es un vídeo o una imagen, **míralo tú**: extrae uno o varios fotogramas a PNG con ffmpeg (en `media/`) y ábrelos con la herramienta Read para comprobar que se ve lo que tiene que verse.
+
+**Documentación:**
+
+- `S2_RESULTS.md` (en la raíz; créalo si no existe, con un título `# S2 – MPEG-4 Lab: resultados`): añade una sección `## Ejercicio N – <nombre>` con lo que pide el *Deliver* del enunciado (tablas, JSON de ejemplo, salidas de ffprobe, rutas de capturas…).
+- Capturas o fotogramas que sirvan de prueba: `screenshots/s2/exN_<nombre>.png` (PNG pequeños, sí se suben).
+- `PROMPTS.md`: al final, `## Ejercicio N – <nombre>` con estas subsecciones, en este orden:
+  - `### Prompt` → escribe **solo** la línea `<!-- PROMPT_EXN -->` (con el número del ejercicio). El orquestador la sustituye por el prompt literal.
+  - `### Log del agente` → enlace a `agent_logs/exN_<nombre>.md` (lo genera el orquestador; usa el nombre que te indica el ejercicio).
+  - `### Qué hizo la IA` → resumen corto tuyo.
+  - `### Decisiones` → las que has tomado tú sin poder preguntar, con el porqué.
+  - `### Qué tuve que arreglar a mano` → **vacío** (lo escribe Julio).
+  - `### Cómo lo he verificado` → comandos con su output real.
+
+**Al terminar**, tu último mensaje tiene que tener: (1) resumen de lo hecho y de los commits, (2) problemas o dudas que quedan, y (3) **EXPLÍCAMELO TODO**: explicación como profe de los conceptos del ejercicio (qué es, cada argumento de FFmpeg, por qué), enlazada con la teoría de codificación de vídeo, y 2-3 preguntas que le podría hacer el profe a Julio, con respuesta. Julio la estudiará desde el log.
+
+---
+# Ejercicio 5 – El contenedor de BBB (1 vídeo + 3 audios)
+
+> **The BBB container.** Cut BBB into a 20 seconds video. Export its audio as AAC mono, as MP3 stereo with a lower bitrate, and as AC3. Package the video + the 3 audio tracks in a single .mp4 with FFmpeg.
+> Deliver: endpoint + ffprobe output of the final MP4 showing 4 tracks
+
+## Qué quiero
+
+- `POST /video/bbb-container` en `app/routers/video.py`, service `services/video_container.py`. Entrada: el vídeo (BBB completo) y, opcional, `start` en segundos (por defecto 0; duración fija de 20 s). Salida: un MP4 con **4 pistas**:
+  1. vídeo: el mismo H.264, **sin recodificar** (`-c:v copy`), recortado a 20 s;
+  2. audio AAC **mono**;
+  3. audio MP3 **estéreo** con bitrate más bajo que el original (p. ej. 96 kb/s; el original es AAC ~160 kb/s);
+  4. audio AC3.
+  Mejor en **un solo comando** de ffmpeg (varios `-map` del mismo audio, y `-c:a:N`/`-b:a:N`/`-ac:a:N` por pista). Pon un título a cada pista de audio con `-metadata:s:a:N title=...` y `language`. Vídeo sin audio → 400.
+- **Límite de subida (decidido):** BBB completo pesa 62 MB y el límite es 20 MB. Añade en `app/limites.py` un límite propio para las rutas `/video/` (`MAX_VIDEO_UPLOAD_BYTES`, por defecto 100 MB, configurable por variable de entorno igual que el otro) sin cambiar el de imágenes. Tests de los dos límites. Explica en el docstring y en `CLAUDE.md` (sección de límites) por qué.
+- Comprueba que el ffmpeg de Alpine tiene `libmp3lame` y `ac3` (`ffmpeg -encoders`). Si faltara algo, dilo y busca la solución más simple.
+- `S2_RESULTS.md`, Ejercicio 5: el comando final, y el output de `ffprobe -hide_banner media/bbb_container.mp4` (y uno más corto con `-show_entries stream=index,codec_type,codec_name,channels,bit_rate` en JSON) mostrando las 4 pistas. Explica por qué MP4 puede llevar varias pistas de audio (contenedor ≠ códec).
+- Tests con un vídeo sintético con audio.
+
+Log: `agent_logs/ex5_container.md`.
+~~~~
+
+#### Mensajes de corrección del orquestador
+
+Te cortó el límite de uso a mitad del ejercicio 5; ya se ha renovado. En el repo están tus cambios sin commitear (app/limites.py, app/main.py, app/routers/video.py, tests/test_limites.py, services/video_container.py, tests/test_api_video_container.py, tests/test_video_container.py). Revisa en qué punto estabas y termina el ejercicio 5 completo según el prompt original: commits pequeños, verificación en local y en Docker con media/bbb.mp4 (guarda media/bbb_container.mp4), S2_RESULTS.md, PROMPTS.md y tu mensaje final con las tres partes.
 
 ### Log del agente
 
@@ -3047,6 +3107,26 @@ $ docker compose down
   escritura en el volumen). Con 4 peticiones a la vez, ~1,2 GB como
   mucho, dentro de los 2,5 GB del contenedor de la API. No se ha medido
   con 4 BBB a la vez.
+
+### Revisión del orquestador
+
+He revisado el trabajo del agente trabajador sin fiarme de su resumen:
+
+- **Interrupción**: la primera ejecución del trabajador se cortó por el **límite de uso de 5 horas** antes de hacer ningún commit (dejó cambios sin commitear). Cuando se renovó el límite lo retomé con `--resume` en la misma sesión (el mensaje está arriba, en *Mensajes de corrección del orquestador*; no era una corrección sino una continuación).
+- **Commits**: 11 commits pequeños: límite de vídeo y sus tests, service y tests, endpoint y tests, README, `CLAUDE.md`, un `fix:` del mensaje de error de `start`, resultados y `PROMPTS.md`.
+- **Git**: limpio salvo `.coverage`; ningún vídeo ni audio en git.
+- **Tests y estilo**: `python -m pytest -q` → `481 passed, 1 skipped`; `flake8 app services tests` sin errores.
+- **Docker con BBB completo (62 MB)**: `curl -F file=@media/bbb.mp4 localhost:8000/video/bbb-container` → `200`, 2 541 008 B en 1,4 s. `ffprobe` del resultado: 4 pistas, `h264` (656 kb/s, sin recodificar) + `aac` mono 64 kb/s + `mp3` estéreo 96 kb/s + `ac3` estéreo 192 kb/s, idioma `eng` y duración 20,016 s. Una imagen PNG → `400` ("El vídeo no tiene audio…"). El límite de imágenes sigue igual: el mismo `bbb.mp4` a `/image/resize` → `413`. Después, `docker compose down`.
+- **Títulos de las pistas**: `ffprobe -show_entries stream_tags` los muestra como etiqueta `name` (`AAC mono`, `MP3 estéreo 96 kb/s`, `AC3 estéreo 192 kb/s`), no como `title`, con el aviso `UDTA parsing failed retrying raw`. El trabajador lo explica en `S2_RESULTS.md`.
+- **Documentación**: `S2_RESULTS.md` tiene el comando, el `ffprobe -hide_banner`, el JSON corto y la explicación contenedor ≠ códec; `PROMPTS.md` tiene las subsecciones en orden, con *Qué tuve que arreglar a mano* vacío.
+
+**Qué le he devuelto:** ninguna corrección (solo la continuación tras el límite de uso).
+
+**Pendiente o dudoso (para Julio):**
+
+- La tabla de errores del ex4 en `S2_RESULTS.md` dice `bbb.mp4 → 413` en `/video/info`; con el límite nuevo de 100 MB ya no se cumple. El trabajador no lo ha cambiado (es el registro del ex4) y lo explica en el ex5.
+- Con `-c:v copy` el corte empieza en el fotograma clave anterior a `start`.
+- El trabajador dice que borró `media/t*.mp4` al limpiar sus pruebas; he comprobado que `media/bbb.mp4` y `media/bbb_20s.mp4` siguen ahí.
 
 ### Qué tuve que arreglar a mano
 
