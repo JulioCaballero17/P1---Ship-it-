@@ -18,13 +18,14 @@ cambian). Se mantienen los de las imágenes de la P1:
   probar se usa un recorte de 20 s (``media/bbb_20s.mp4``, ~2 MB), que es
   también el vídeo con el que trabaja el resto del S2.
 - **30 s de espera al worker** (``FFMPEG_TIMEOUT``) por cada ejecución de
-  ffmpeg. Con el recorte de 20 s (320x180), incluso la salida más grande
-  permitida (1920x1080) se codifica en menos tiempo con 1 CPU.
+  ffmpeg. Por eso la salida es como mucho 960x540 (ver ``ANCHO_MAX`` y
+  ``ALTO_MAX``): es lo más grande que, con el recorte de 20 s, se codifica
+  con holgura en el contenedor de FFmpeg (1 CPU).
 - Como mucho ``MAX_PESADAS`` peticiones pesadas a la vez (503 si no).
 
 ``comprobar_pixeles`` (el límite de 4 megapíxeles de las imágenes) no se
 usa: Pillow no abre un vídeo, así que no haría nada. El tamaño de SALIDA
-está limitado por ``width`` <= 1920 y ``height`` <= 1080.
+está limitado por ``width`` <= 960 y ``height`` <= 540.
 
 Fuentes:
     - Request Forms and Files:
@@ -69,11 +70,12 @@ RESPUESTA_MP4 = {
 }
 
 # Límites de ancho y alto. Mínimo 16: menos no tiene sentido para ver un
-# vídeo. Máximo Full HD (1920x1080): medido en el ex2, el recorte de 20 s
-# de Big Buck Bunny a 1920x1080 tarda ~16 s con un solo hilo, dentro de los
-# 30 s de espera al worker (que tiene 1 CPU).
-ANCHO_MIN, ANCHO_MAX = 16, 1920
-ALTO_MIN, ALTO_MAX = 16, 1080
+# vídeo. Máximo 960x540 (qHD, 16:9 como Big Buck Bunny), por los 30 s de
+# espera al worker. Medido en el ex2 con docker compose (worker con 1 CPU)
+# y media/bbb_20s.mp4: 640x360 -> 6,6 s; 960x540 -> 16,6 s;
+# 1280x720 -> 26,7 s (demasiado justo); 1920x1080 -> 59 s (daba 500).
+ANCHO_MIN, ANCHO_MAX = 16, 960
+ALTO_MIN, ALTO_MAX = 16, 540
 
 
 def _error_500(error: Exception) -> HTTPException:
@@ -103,10 +105,10 @@ def resize_video_endpoint(
                                                  "(MP4, MKV, MOV...).")],
     width: Annotated[int, Form(ge=ANCHO_MIN, le=ANCHO_MAX, multiple_of=2,
                                description="Ancho de salida en píxeles, "
-                                           "par (16..1920).")],
+                                           "par (16..960).")],
     height: Annotated[int, Form(ge=ALTO_MIN, le=ALTO_MAX, multiple_of=2,
                                 description="Alto de salida en píxeles, "
-                                            "par (16..1080).")],
+                                            "par (16..540).")],
 ) -> Response:
     """Cambia la resolución del vídeo a ``width`` x ``height`` exactos y lo
     devuelve en MP4 (H.264 ``yuv420p`` y, si tiene audio, AAC).
@@ -116,8 +118,8 @@ def resize_video_endpoint(
 
     Args:
         file: Vídeo subido (como mucho 20 MB).
-        width: Ancho, par, 16..1920 (si no, 422).
-        height: Alto, par, 16..1080 (si no, 422).
+        width: Ancho, par, 16..960 (si no, 422).
+        height: Alto, par, 16..540 (si no, 422).
 
     Returns:
         Response: El MP4 (``video/mp4``).

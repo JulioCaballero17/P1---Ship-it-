@@ -19,7 +19,7 @@ Se comunican por un volumen compartido, no por la red. Abajo está el diagrama.
 | `POST /image/chroma` | Pasa la imagen por 4:4:4, 4:2:2 o 4:2:0 (con ffmpeg) | imagen + `mode` | PNG |
 | `POST /jpeg/encode` | Nuestro mini-JPEG del S1 (en gris): tamaño estimado y PSNR | imagen + `q` (1..100, por defecto 50) | JSON |
 | `POST /battle` | JPEG vs JPEG 2000 con un tamaño máximo: PSNR y SSIM de cada uno | imagen + `target_bytes` (500..20 000 000) | JSON |
-| `POST /video/resize` | Cambia la resolución de un vídeo a `width`x`height` exactos (con ffmpeg; si la proporción cambia, se deforma) | vídeo (máx. 20 MB) + `width` (16..1920, par) + `height` (16..1080, par) | MP4 (H.264 + AAC) |
+| `POST /video/resize` | Cambia la resolución de un vídeo a `width`x`height` exactos (con ffmpeg; si la proporción cambia, se deforma) | vídeo (máx. 20 MB) + `width` (16..960, par) + `height` (16..540, par) | MP4 (H.264 + AAC) |
 
 La documentación interactiva (Swagger) está en **http://localhost:8000/docs**: desde ahí se puede probar todo sin escribir ningún comando.
 

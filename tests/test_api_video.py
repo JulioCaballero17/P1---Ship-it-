@@ -91,8 +91,8 @@ def test_archivo_vacio_da_400(client):
     (640, 361),       # alto impar
     (14, 360),        # ancho < 16
     (640, 14),        # alto < 16
-    (1922, 360),      # ancho > 1920
-    (640, 1082),      # alto > 1080
+    (962, 360),       # ancho > 960
+    (640, 542),       # alto > 540
     ("ancho", 360),   # no es un número
 ])
 def test_tamano_invalido_da_422(client, width, height):
@@ -110,7 +110,7 @@ def test_falta_el_alto_da_422(client):
 
 
 def test_limites_del_rango_se_aceptan(client, monkeypatch):
-    """16x16 y 1920x1080 son válidos (llegan al service)."""
+    """16x16 y 960x540 son válidos (llegan al service)."""
     pedidos = []
     monkeypatch.setattr("app.routers.video.check_video", lambda e: None)
 
@@ -119,9 +119,9 @@ def test_limites_del_rango_se_aceptan(client, monkeypatch):
         salida.write_bytes(b"mp4")
 
     monkeypatch.setattr("app.routers.video.resize_video", resize_falso)
-    for w, h in [(16, 16), (1920, 1080)]:
+    for w, h in [(16, 16), (960, 540)]:
         assert _subir(client, b"video", w, h).status_code == 200
-    assert pedidos == [(16, 16), (1920, 1080)]
+    assert pedidos == [(16, 16), (960, 540)]
 
 
 @pytest.mark.parametrize("error, texto", [
