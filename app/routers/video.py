@@ -1,6 +1,6 @@
 """Router de vídeo (S2 – MPEG-4 Lab): ``POST /video/resize`` (ex2),
-``POST /video/chroma`` (ex3), ``POST /video/info`` (ex4) y
-``POST /video/bbb-container`` (ex5).
+``POST /video/chroma`` (ex3), ``POST /video/info`` (ex4),
+``POST /video/bbb-container`` (ex5) y ``POST /video/tracks`` (ex6).
 
 Aquí irán todos los endpoints de vídeo del S2. Igual que ``image.py``, el
 router no monta comandos de ffmpeg (eso es ``services/video_resize.py`` y
@@ -22,6 +22,11 @@ al worker.
 + AAC mono + MP3 estéreo + AC3) de 20 s (``services/video_container.py``).
 Tampoco usa ``check_video``: el service ya mira con ffprobe que haya vídeo
 y audio y que ``start`` caiga dentro del vídeo.
+
+``/video/tracks`` (ex6) devuelve un JSON (``VideoTracksOut``) con cuántas
+pistas tiene el archivo y el tipo y códec de cada una
+(``services/video_tracks.py``). Comparte con ``/video/info`` el flujo de
+"solo ffprobe" (``_analizar_con_ffprobe``) y sus errores.
 
 Límites (punto abierto de ``CLAUDE.md``; en el ex2 se mantuvieron los de
 las imágenes y en el ex5 se añadió uno propio para el tamaño):
@@ -69,7 +74,7 @@ from fastapi import (APIRouter, Depends, File, Form, HTTPException,
 from fastapi.responses import Response
 
 from app.limites import limitar_concurrencia
-from app.schemas import ChromaMode, VideoInfoOut
+from app.schemas import ChromaMode, VideoInfoOut, VideoTracksOut
 from services.ffmpeg_runner import (FFmpegError, FFmpegTimeoutError,
                                     ffmpeg_work_dir)
 from services.video_chroma import change_video_chroma
@@ -78,6 +83,7 @@ from services.video_container import (InicioFueraDelVideoError,
                                       VideoIlegibleError, make_bbb_container)
 from services.video_info import SinPistaDeVideoError, get_video_info
 from services.video_resize import check_video, resize_video
+from services.video_tracks import SinPistasError, count_tracks
 
 # prefix="/video": las rutas quedan como /video/resize y /video/chroma.
 # tags=["video"]: en /docs salen juntas bajo "video".
@@ -203,7 +209,7 @@ def _analizar_con_ffprobe(file: UploadFile,
                           analizar: Callable[[Path], dict],
                           accion: str) -> dict:
     """Flujo común de los endpoints que solo LEEN el archivo con ffprobe
-    y devuelven un JSON (``/video/info``).
+    y devuelven un JSON (``/video/info`` y ``/video/tracks``).
 
     No usa ``check_video``: si ffprobe no puede leer el archivo ya es un
     400, y así es UNA sola llamada al worker.
@@ -219,7 +225,8 @@ def _analizar_con_ffprobe(file: UploadFile,
 
     Raises:
         HTTPException: 400 si el archivo está vacío, ffprobe no lo puede
-            leer o no tiene pista de vídeo; 500 si ffprobe no está
+            leer, no tiene pista de vídeo (``/video/info``) o no tiene
+            ninguna pista (``/video/tracks``); 500 si ffprobe no está
             instalado o el worker no responde.
     """
     datos = file.file.read()
@@ -247,6 +254,11 @@ def _analizar_con_ffprobe(file: UploadFile,
             raise HTTPException(
                 status_code=400,
                 detail="El archivo no tiene ninguna pista de vídeo.",
+            )
+        except SinPistasError:
+            raise HTTPException(
+                status_code=400,
+                detail="El archivo no tiene ninguna pista.",
             )
 
 
@@ -348,7 +360,8 @@ def info_video_endpoint(
 
     Raises:
         HTTPException: 400 si el archivo está vacío, ffprobe no lo puede
-            leer o no tiene pista de vídeo; 500 si ffprobe no está
+            leer, no tiene pista de vídeo (``/video/info``) o no tiene
+            ninguna pista (``/video/tracks``); 500 si ffprobe no está
             instalado o el worker no responde.
     """
     return _analizar_con_ffprobe(file, get_video_info,
@@ -430,3 +443,32 @@ def bbb_container_endpoint(
         # Leer DENTRO del "with": al salir, la carpeta se borra.
         mp4 = salida.read_bytes()
     return Response(content=mp4, media_type="video/mp4")
+
+
+@router.post("/tracks", response_model=VideoTracksOut)
+def tracks_video_endpoint(
+    file: Annotated[UploadFile, File(description="Archivo a analizar (MP4, "
+                                                 "MKV, MOV...).")],
+) -> dict:
+    """Cuenta las pistas del archivo con ffprobe y dice el tipo y el
+    códec de cada una.
+
+    Devuelve ``total``, un resumen por tipo (``by_type``, p. ej.
+    ``{"video": 1, "audio": 3}``) y la lista de pistas con ``index``,
+    ``type``, ``codec``, ``codec_long_name`` y, si aplica, ``language``,
+    ``title``, ``channels`` (audio) y ``width``/``height`` (vídeo). Lo que
+    no aplica o ffprobe no da sale como ``null``.
+
+    Args:
+        file: Archivo subido (como mucho 100 MB).
+
+    Returns:
+        dict: Las pistas, con la forma de ``VideoTracksOut``.
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío, ffprobe no lo puede
+            leer o no tiene ninguna pista; 500 si ffprobe no está
+            instalado o el worker no responde.
+    """
+    return _analizar_con_ffprobe(file, count_tracks,
+                                 "contar las pistas del archivo")

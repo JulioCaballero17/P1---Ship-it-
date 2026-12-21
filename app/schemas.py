@@ -293,3 +293,48 @@ class VideoInfoOut(BaseModel):
     audio: AudioStreamInfoOut | None = Field(description="La primera "
                                                          "pista de audio; "
                                                          "null si no hay.")
+
+
+# --- POST /video/tracks (S2, ex6) --------------------------------------------
+
+class TrackOut(BaseModel):
+    """Una pista (stream) del contenedor."""
+
+    index: int | None = Field(description="Posición de la pista en el "
+                                          "contenedor (la de -map 0:N).",
+                              examples=[1])
+    type: str | None = Field(description="Tipo de pista según ffprobe: "
+                                         "video, audio, subtitle, data o "
+                                         "attachment.",
+                             examples=["audio"])
+    codec: str | None = Field(description="Códec de la pista.",
+                              examples=["aac"])
+    codec_long_name: str | None = Field(description="Nombre largo del "
+                                                    "códec.",
+                                        examples=["AAC (Advanced Audio "
+                                                  "Coding)"])
+    language: str | None = Field(description="Idioma (ISO 639-2); null si "
+                                             "no tiene o es \"und\".",
+                                 examples=["eng"])
+    title: str | None = Field(description="Título de la pista (etiqueta "
+                                          "title o, en MP4, name).",
+                              examples=["AAC mono"])
+    channels: int | None = Field(description="Canales (solo audio).",
+                                 examples=[1])
+    width: int | None = Field(description="Ancho en píxeles (solo "
+                                          "vídeo).",
+                              examples=[None])
+    height: int | None = Field(description="Alto en píxeles (solo "
+                                           "vídeo).",
+                               examples=[None])
+
+
+class VideoTracksOut(BaseModel):
+    """Respuesta de ``POST /video/tracks``: las pistas del archivo."""
+
+    total: int = Field(description="Número de pistas.", examples=[4])
+    by_type: dict[str, int] = Field(description="Cuántas pistas hay de "
+                                                "cada tipo.",
+                                    examples=[{"video": 1, "audio": 3}])
+    tracks: list[TrackOut] = Field(description="Las pistas, en el orden "
+                                               "del contenedor.")
