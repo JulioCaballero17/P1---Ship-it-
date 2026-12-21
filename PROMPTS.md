@@ -3237,7 +3237,59 @@ $ docker compose down
 
 ### Prompt
 
-<!-- PROMPT_EX6 -->
+~~~~markdown
+# S2 "MPEG-4 Lab" – instrucciones comunes (léelas antes del ejercicio)
+
+Estás trabajando en el repo de Julio (P1 + S2). Lee primero `CLAUDE.md` y síguelo en todo (arquitectura, `run_ffmpeg` + `ffmpeg_work_dir`, convenciones, tests, git, registro). Fíjate también en cómo están hechos los ejercicios 1 y 2 del S2 (`app/routers/video.py`, `services/video_resize.py`, sus tests y sus secciones de `PROMPTS.md`) y sigue el mismo estilo.
+
+**Modo no interactivo.** Te ha lanzado otro agente (el orquestador) con `claude -p`: **no puedes hacer preguntas** y nadie va a contestar. Si algo no está claro, elige la opción más simple que cumpla el enunciado, sigue adelante y apunta la decisión en la sección *Decisiones* de `PROMPTS.md` (ver abajo). Si algo es imposible (por ejemplo, a FFmpeg le falta un códec), no lo escondas: hazlo lo mejor posible y explícalo.
+
+**Reglas fijas:**
+
+- Rama `Julio-Caballero`. **No hagas push, no cambies de rama, no toques `main`** ni las ramas `ex1-*`.
+- Vídeos: `media/bbb.mp4` (Big Buck Bunny completo, 320x180, 24 fps, H.264 Constrained Baseline + AAC estéreo, 62 MB, ~10 min) y `media/bbb_20s.mp4` (sus 20 primeros segundos, 2 MB). **Nunca se suben**; todo lo que generes para probar va en `media/` (está ignorada). Los tests usan vídeos sintéticos (`testsrc`, `sine`), nunca BBB.
+- Límites actuales: 20 MB por petición (`MAX_UPLOAD_BYTES`), 30 s de espera al worker (`FFMPEG_TIMEOUT`), worker con 1 CPU. No los cambies salvo que el ejercicio lo diga.
+- No adelantes otros ejercicios ni toques la P1 salvo lo que pida el ejercicio.
+- Commits pequeños con el formato de `CLAUDE.md`, añadiendo los archivos por su nombre (nunca `git add -A`, nunca `.coverage`).
+
+**Verificación obligatoria** (pon los comandos y su output real en *Cómo lo he verificado*):
+
+1. `python -m pytest -v` (resumen) y `flake8 app services tests`.
+2. En local: `uvicorn app.main:app --port 8000` en segundo plano, `curl` reales con `media/bbb_20s.mp4` (o lo que pida el ejercicio) y al menos un caso de error. **Para uvicorn al acabar** (Docker usa el mismo puerto).
+3. En Docker (Docker Desktop está abierto): `docker compose up --build -d`, los mismos `curl`, `docker compose logs ffmpeg | tail` para ver que lo ha hecho el worker, y `docker compose down`.
+4. Si el resultado es un vídeo o una imagen, **míralo tú**: extrae uno o varios fotogramas a PNG con ffmpeg (en `media/`) y ábrelos con la herramienta Read para comprobar que se ve lo que tiene que verse.
+
+**Documentación:**
+
+- `S2_RESULTS.md` (en la raíz; créalo si no existe, con un título `# S2 – MPEG-4 Lab: resultados`): añade una sección `## Ejercicio N – <nombre>` con lo que pide el *Deliver* del enunciado (tablas, JSON de ejemplo, salidas de ffprobe, rutas de capturas…).
+- Capturas o fotogramas que sirvan de prueba: `screenshots/s2/exN_<nombre>.png` (PNG pequeños, sí se suben).
+- `PROMPTS.md`: al final, `## Ejercicio N – <nombre>` con estas subsecciones, en este orden:
+  - `### Prompt` → escribe **solo** la línea `<!-- PROMPT_EXN -->` (con el número del ejercicio). El orquestador la sustituye por el prompt literal.
+  - `### Log del agente` → enlace a `agent_logs/exN_<nombre>.md` (lo genera el orquestador; usa el nombre que te indica el ejercicio).
+  - `### Qué hizo la IA` → resumen corto tuyo.
+  - `### Decisiones` → las que has tomado tú sin poder preguntar, con el porqué.
+  - `### Qué tuve que arreglar a mano` → **vacío** (lo escribe Julio).
+  - `### Cómo lo he verificado` → comandos con su output real.
+
+**Al terminar**, tu último mensaje tiene que tener: (1) resumen de lo hecho y de los commits, (2) problemas o dudas que quedan, y (3) **EXPLÍCAMELO TODO**: explicación como profe de los conceptos del ejercicio (qué es, cada argumento de FFmpeg, por qué), enlazada con la teoría de codificación de vídeo, y 2-3 preguntas que le podría hacer el profe a Julio, con respuesta. Julio la estudiará desde el log.
+
+---
+# Ejercicio 6 – Contador de pistas
+
+> **Track counter.** Create an endpoint that reads an MP4 and says how many tracks it contains. And the type and codec of each track.
+> Deliver: endpoint tested with your MP4 from exercise 5
+
+## Qué quiero
+
+- `POST /video/tracks` en `app/routers/video.py`, usando `run_ffprobe` (del ejercicio 4) con `-show_streams` en JSON. Reutiliza lo que puedas de `services/video_info.py` sin duplicar código (si lo refactorizas, commit `refactor:` aparte y que sus tests sigan pasando).
+- Respuesta (`response_model`): `total` y una lista de pistas con `index`, `type` (video/audio/subtitle/data), `codec`, `codec_long_name` y, si aplica, `language`, `title`, `channels`, `width`/`height`. Y un resumen por tipo, p. ej. `{"video": 1, "audio": 3}`.
+- Errores como en `/video/info`.
+- Prueba principal: el MP4 del ejercicio 5 (`media/bbb_container.mp4`; si no existe, créalo llamando a `/video/bbb-container` con `media/bbb.mp4`). Debe decir 4 pistas: 1 h264 + aac + mp3 + ac3. Prueba también con `media/bbb_20s.mp4` (2 pistas).
+- `S2_RESULTS.md`, Ejercicio 6: las dos respuestas JSON reales.
+- Tests con vídeos sintéticos (por ejemplo, uno con 1 vídeo + 2 audios, y uno sin audio).
+
+Log: `agent_logs/ex6_tracks.md`.
+~~~~
 
 ### Log del agente
 
@@ -3261,6 +3313,23 @@ $ docker compose down
 - **`channels` solo en audio y `width`/`height` solo en vídeo** ("si aplica"); en el resto, `null`. `type` es texto libre (no un enum) porque ffprobe puede dar también `attachment` o nada; sin tipo se cuenta como `unknown` en `by_type`.
 - **`_analizar_con_ffprobe` en el router** en vez de copiar el bloque `try/except` de `/video/info`: el enunciado pide no duplicar código y los errores tienen que ser los mismos.
 - **Sin captura**: el resultado es un JSON, no una imagen ni un vídeo; la prueba son las respuestas en `S2_RESULTS.md`.
+
+### Revisión del orquestador
+
+He revisado el trabajo del agente trabajador sin fiarme de su resumen:
+
+- **Commits**: 10 commits pequeños. Los dos `refactor:` van aparte, como pedía el enunciado: hace públicos los helpers de `video_info` y saca el flujo "solo ffprobe" del router a una función. Los tests del ex4 siguen pasando.
+- **Git**: limpio salvo `.coverage`; ningún vídeo ni audio en git.
+- **Tests y estilo**: `python -m pytest -q` → `503 passed, 1 skipped`; `flake8 app services tests` sin errores.
+- **Docker**: `curl -F file=@<MP4 del ex5> localhost:8000/video/tracks` → `total 4`, `{"video": 1, "audio": 3}`: `h264` 320x180, `aac` mono "AAC mono", `mp3` estéreo "MP3 estéreo 96 kb/s" y `ac3` estéreo "AC3 estéreo 192 kb/s". Con `media/bbb_20s.mp4` → `total 2` (`video 1, audio 1`). Un archivo de texto → `400`. Los trabajos los ejecuta el worker (`docker compose logs ffmpeg`). Después, `docker compose down`.
+- **Documentación**: `S2_RESULTS.md` tiene las dos respuestas JSON; `PROMPTS.md` tiene las subsecciones en orden, con *Qué tuve que arreglar a mano* vacío.
+
+**Qué le he devuelto:** nada; no ha hecho falta ninguna ronda de corrección.
+
+**Pendiente o dudoso (para Julio):**
+
+- Un archivo solo de audio (WAV) da `200` con 1 pista de audio, mientras que `/video/info` da 400. El trabajador lo decidió así porque un contador de pistas puede contar audio; está en *Decisiones*. Me parece razonable, pero es distinto de los demás endpoints.
+- El idioma `und` se devuelve como `null`, y el título sale de `title` o, si no hay, de `name` (por lo que se vio en el ex5).
 
 ### Qué tuve que arreglar a mano
 
