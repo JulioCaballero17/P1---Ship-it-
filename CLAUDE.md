@@ -16,7 +16,7 @@ app/                    la API: solo HTTP
   schemas.py            modelos de Pydantic y enums (p. ej. ChromaMode)
   routers/              un archivo por grupo: color.py, image.py, jpeg.py, battle.py
 services/               la lógica, sin nada de HTTP
-  ffmpeg_runner.py      ÚNICO sitio que ejecuta ffmpeg
+  ffmpeg_runner.py      ÚNICO sitio que ejecuta ffmpeg y ffprobe
   resize.py chroma.py   servicios que usan ffmpeg
   color, dct, zigzag, rle, mini_jpeg, metrics, battle, dwt (.py)   numpy/Pillow, sin ffmpeg
 ffmpeg/                 Dockerfile (Alpine) y worker.sh del contenedor de FFmpeg
@@ -40,7 +40,7 @@ Petición que usa ffmpeg (ejemplo: `POST /image/resize`):
 
 ## 3. Cómo se llama a FFmpeg (lo más importante)
 
-- **Nunca `subprocess` en routers ni services.** Siempre `run_ffmpeg`, y solo desde `services/`.
+- **Nunca `subprocess` en routers ni services.** Siempre `run_ffmpeg` (o `run_ffprobe`), y solo desde `services/`.
 - Los argumentos van en una lista de `str`, **sin `"ffmpeg"` delante**. Un argumento con salto de línea se rechaza (`ValueError`).
 - Las rutas de entrada y salida salen **siempre** de `ffmpeg_work_dir()`. Nombres fijos (`entrada`, `salida.png`), nunca el nombre que manda el cliente.
 - La salida se lee **dentro** del `with`: al salir se borra la carpeta. Por eso no se usa `FileResponse`.
@@ -63,9 +63,17 @@ with ffmpeg_work_dir() as carpeta:
 
 Errores: `FFmpegError` (ffmpeg falla), `FFmpegTimeoutError` (subclase; el worker no responde: capturarla ANTES) y `FileNotFoundError` (ffmpeg no instalado, modo local).
 
+**ffprobe (resuelto en el ex4 del S2):** `run_ffprobe(args, *, context="") -> str` (en `services/ffmpeg_runner.py`) ejecuta `ffprobe` y **devuelve su stdout**. Mismas reglas que `run_ffmpeg`: lista de `str` sin `"ffprobe"` delante, sin saltos de línea, rutas de `ffmpeg_work_dir()`, mismos errores (el mensaje empieza por `ffprobe falló`). En `volume` el trabajo va como `<id>.probe` (en vez de `<id>.job`); el worker ejecuta `ffprobe` y deja el stdout en `<id>.out` antes del `<id>.done`. La extensión es lo único que elige el programa (lista blanca: `.job` → ffmpeg, `.probe` → ffprobe). El `ffmpeg` de Alpine ya trae `ffprobe`.
+
+```python
+salida = run_ffprobe(["-v", "error", "-print_format", "json",
+                      "-show_format", "-show_streams", str(entrada)],
+                     context=f"al leer la info de {entrada!s}")
+datos = json.loads(salida)
+```
+
 **Puntos abiertos del S2 (sin decidir: pregunta antes de resolverlos):**
 
-- `ffprobe`: `run_ffmpeg` y el worker solo ejecutan `ffmpeg`, y `run_ffmpeg` no devuelve su salida. Falta decidir cómo se ejecuta `ffprobe`.
 - Los límites están pensados para imágenes: cuerpo máximo de 20 MB (`MAX_UPLOAD_BYTES`), 30 s de espera al worker (`FFMPEG_TIMEOUT`), un trabajo a la vez en el worker, y 512 MB y 1 CPU para el contenedor de FFmpeg.
 
 ## 4. Convenciones de código
