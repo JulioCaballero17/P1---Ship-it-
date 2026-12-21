@@ -3793,7 +3793,7 @@ Log: `agent_logs/ex8_histogram.md`.
 
 He revisado el trabajo del agente trabajador sin fiarme de su resumen:
 
-- **Commits**: 6 commits pequeños: service, endpoint, tests, README, resultados con captura y `PROMPTS.md`.
+- **Commits**: 5 commits: service, endpoint, README, resultados con captura y `PROMPTS.md`. A diferencia de los ejercicios anteriores, los tests no van en un commit `test:` aparte: los del service van con el service y los del endpoint con el endpoint. Es un detalle de estilo y no lo he devuelto por eso.
 - **Git**: limpio salvo `.coverage`; ningún vídeo ni audio en git.
 - **Tests y estilo**: `python -m pytest -q` → `542 passed, 1 skipped`; `flake8 app services tests` sin errores.
 - **Docker con BBB**: `curl -F file=@media/bbb_20s.mp4 localhost:8000/video/histogram` → `200`, 2 454 495 B en 10,3 s; `ffprobe`: `h264, 896x360, yuv420p`. Un archivo de texto → `400`. Después, `docker compose down`.
