@@ -26,6 +26,8 @@ Se comunican por un volumen compartido, no por la red. Abajo está el diagrama.
 | `POST /video/tracks` | Cuenta las pistas del archivo con ffprobe y da el tipo (video/audio/subtitle/data) y el códec de cada una, con idioma, título, canales o tamaño si aplica, y un resumen por tipo (`{"video": 1, "audio": 3}`) | vídeo (máx. 100 MB) | JSON |
 | `POST /video/motion-vectors` | Dibuja sobre el vídeo la rejilla de macroblocks (16x16) y los vectores de movimiento que guardó el encoder (`codecview`; un bloque quieto sale como un punto). Solo códecs que exportan vectores (H.264, MPEG-2, MPEG-4 Part 2); tiene que procesarse en < 30 s (~20 s de vídeo a 320x180 va sobrado) | vídeo (máx. 100 MB) | MP4 (H.264, sin audio) |
 | `POST /video/histogram` | El vídeo (escalado a 640x360 sin deformar) con su histograma Y, U, V al lado (filtro `histogram`; siempre se mide en YUV, aunque la entrada sea RGB). Tiene que procesarse en < 30 s (~40 s de vídeo a 320x180) | vídeo (máx. 100 MB) | MP4 896x360 (H.264, sin audio) |
+| `POST /video/gop` | Explorador de GOP: tipo (I/P/B) y tamaño de cada fotograma con `ffprobe -show_frames`, la secuencia como texto (`"IBBP..."`) y un resumen (número y tamaño medio de I, P y B, posiciones de los I y longitud de cada GOP) | vídeo (máx. 100 MB) | JSON |
+| `POST /video/gop-encode` | Recodifica el vídeo con `libx264`, GOP máximo `g` y hasta `bf` fotogramas B seguidos, con `-sc_threshold 0` (los I salen solo cada `g`). Tiene que codificarse en < 30 s (20 s de BBB tardan ~3 s en Docker) | vídeo (máx. 100 MB) + `g` (1..600) + `bf` (0..16) | MP4 (H.264 + AAC) |
 
 La documentación interactiva (Swagger) está en **http://localhost:8000/docs**: desde ahí se puede probar todo sin escribir ningún comando.
 
