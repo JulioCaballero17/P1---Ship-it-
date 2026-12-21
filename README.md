@@ -25,6 +25,7 @@ Se comunican por un volumen compartido, no por la red. Abajo está el diagrama.
 | `POST /video/bbb-container` | Recorta el vídeo a 20 s y lo empaqueta en un MP4 con 4 pistas: el vídeo original sin recodificar + audio AAC mono + MP3 estéreo 96 kb/s + AC3 192 kb/s (un solo comando de ffmpeg; el vídeo tiene que tener audio) | vídeo (máx. 100 MB) + `start` (segundos, >= 0, por defecto 0) | MP4 (4 pistas) |
 | `POST /video/tracks` | Cuenta las pistas del archivo con ffprobe y da el tipo (video/audio/subtitle/data) y el códec de cada una, con idioma, título, canales o tamaño si aplica, y un resumen por tipo (`{"video": 1, "audio": 3}`) | vídeo (máx. 100 MB) | JSON |
 | `POST /video/motion-vectors` | Dibuja sobre el vídeo la rejilla de macroblocks (16x16) y los vectores de movimiento que guardó el encoder (`codecview`; un bloque quieto sale como un punto). Solo códecs que exportan vectores (H.264, MPEG-2, MPEG-4 Part 2); tiene que procesarse en < 30 s (~20 s de vídeo a 320x180 va sobrado) | vídeo (máx. 100 MB) | MP4 (H.264, sin audio) |
+| `POST /video/histogram` | El vídeo (escalado a 640x360 sin deformar) con su histograma Y, U, V al lado (filtro `histogram`; siempre se mide en YUV, aunque la entrada sea RGB). Tiene que procesarse en < 30 s (~40 s de vídeo a 320x180) | vídeo (máx. 100 MB) | MP4 896x360 (H.264, sin audio) |
 
 La documentación interactiva (Swagger) está en **http://localhost:8000/docs**: desde ahí se puede probar todo sin escribir ningún comando.
 
