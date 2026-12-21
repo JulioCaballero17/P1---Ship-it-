@@ -2718,3 +2718,171 @@ $ docker compose run --rm api pytest
 
 $ docker compose down
 ```
+
+## Ejercicio 4 – Información de un vídeo
+
+### Prompt
+
+<!-- PROMPT_EX4 -->
+
+### Log del agente
+
+[agent_logs/ex4_info.md](agent_logs/ex4_info.md)
+
+### Qué hizo la IA
+
+- **`run_ffprobe`** en `services/ffmpeg_runner.py`: ejecuta `ffprobe` y
+  devuelve su stdout, con las mismas validaciones y errores que
+  `run_ffmpeg` (el mensaje dice `ffprobe falló`). `run_ffmpeg` y
+  `run_ffprobe` comparten ahora `_ejecutar` / `_run_local` / `_run_volume`
+  con el programa como parámetro. En `volume` el trabajo se llama
+  `<id>.probe` y la API lee `<id>.out` (y lo borra en la limpieza).
+- **`ffmpeg/worker.sh`**: acepta `*.job` (ffmpeg) y `*.probe` (ffprobe),
+  con un `case` como lista blanca. Para `.probe` el stdout va a
+  `<id>.out.tmp` en la cola y se mueve a `<id>.out` **antes** del `.done`.
+  El log dice qué programa ejecuta (`empieza ffprobe (7 argumentos)`).
+- **Dockerfile de FFmpeg**: sin cambios; el paquete `ffmpeg` de Alpine ya
+  trae `/usr/bin/ffprobe` (`ffmpeg-8.1.4-r0`).
+- **`CLAUDE.md`**: el punto abierto de ffprobe pasa a "resuelto", con un
+  ejemplo de uso de `run_ffprobe`.
+- **`services/video_info.py`**: `probe` (ffprobe con `-v error
+  -print_format json -show_format -show_streams` → dict), `summarize`
+  (función pura: JSON de ffprobe → resumen, textos a int/float, lo que
+  falte → `None`, fps desde `avg_frame_rate` con `Fraction`) y
+  `get_video_info`. `SinPistaDeVideoError` si no hay vídeo.
+- **`POST /video/info`** en `app/routers/video.py` con
+  `response_model=VideoInfoOut` (modelos nuevos en `app/schemas.py`:
+  `ContainerInfoOut`, `VideoStreamInfoOut`, `AudioStreamInfoOut`).
+- **Tests**: 10 nuevos en `tests/test_ffmpeg_runner.py` (el worker falso
+  entiende `.probe`), `tests/test_video_info.py` (19) y
+  `tests/test_api_video_info.py` (12).
+- **Docs**: fila en el README, nota en `docker-compose.yml`, sección del
+  ex4 en `S2_RESULTS.md` con el JSON real y la explicación de cada campo.
+
+### Decisiones
+
+- **El programa lo elige la extensión, no el contenido.** `.job` → ffmpeg
+  y `.probe` → ffprobe, como pedía el diseño. Así el formato del archivo
+  de trabajo no cambia (sigue siendo un argumento por línea) y un
+  trabajo no puede pedir otro programa.
+- **`.out` se escribe en la cola, no en `/tmp`.** `mv` solo es atómico
+  dentro del mismo sistema de archivos, y `/tmp` del worker es un tmpfs
+  distinto del volumen. El stderr sí sigue en `/tmp` como antes.
+- **Un fallo de ffprobe es un `FFmpegError`** (no una clase nueva): los
+  routers ya saben qué hacer con él y el mensaje dice `ffprobe falló`.
+  El 500 por `FileNotFoundError` de `/video/*` dice ahora "ffmpeg/ffprobe
+  no está instalado".
+- **`/video/info` no llama a `check_video`**: si ffprobe no puede leer el
+  archivo ya es un 400, y así es una sola llamada al worker en vez de dos.
+- **Archivo sin pista de vídeo (WAV, MP3) → 400** "no tiene ninguna pista
+  de vídeo": el endpoint es de vídeo, y sin pista de vídeo no hay codec,
+  fps, etc. que devolver. Si hay varias pistas de vídeo o de audio, se
+  describe solo la primera de cada tipo.
+- **`level` tal cual lo da ffprobe** (en H.264, nivel x10: `13` = 1.3), y
+  `-99` (desconocido) → `null`. No se convierte a "1.3" porque la
+  codificación del nivel cambia de un códec a otro (en HEVC es x30).
+- **fps desde `avg_frame_rate`** (como pide el ejercicio), redondeado a 3
+  decimales (23.976); `"0/0"` → `null`.
+- **Campos extra pequeños**: `format_long_name` y `codec_long_name`, que
+  ayudan a leer el JSON. No se ha añadido nada más.
+- **JSON inválido de ffprobe**: no se trata aparte (no debería pasar con
+  `-print_format json`); acabaría en un 500 genérico.
+- **Límites**: no se tocan. ffprobe solo lee las cabeceras: tarda ~0,05 s
+  en local y ~0,25 s por el worker con `bbb_20s.mp4`.
+- **Sin captura**: la salida es un JSON, no una imagen; el JSON real está
+  en `S2_RESULTS.md`.
+
+### Qué tuve que arreglar a mano
+
+### Cómo lo he verificado
+
+```text
+$ docker compose run --rm --entrypoint ffprobe ffmpeg -version
+ffprobe version 8.1.4 Copyright (c) 2007-2026 the FFmpeg developers
+built with gcc 15.2.0 (Alpine 15.2.0)
+$ docker compose run --rm --entrypoint sh ffmpeg -c 'which ffprobe; apk info -W /usr/bin/ffprobe'
+/usr/bin/ffprobe
+/usr/bin/ffprobe is owned by ffmpeg-8.1.4-r0
+
+# Worker real en el Mac contra una cola temporal (FFMPEG_JOBS_DIR=$T/jobs
+# sh ffmpeg/worker.sh) y run_ffprobe/run_ffmpeg con FFMPEG_MODE=volume:
+OK probe: mov,mp4,m4a,3gp,3g2,mj2 ['h264', 'aac']
+ERR probe: ffprobe falló (código 1):
+OK ffmpeg
+[worker] d5a2ed7c... empieza ffprobe (7 argumentos)
+[worker] d5a2ed7c... termina código=0
+[worker] a313fce6... empieza ffprobe (4 argumentos)
+[worker] a313fce6... termina código=1
+[worker] 92e7ae26... empieza ffmpeg (11 argumentos)
+[worker] 92e7ae26... termina código=0
+(la cola queda vacía)
+
+$ python -m pytest -v
+services/ffmpeg_runner.py     125      2    98%   413-415
+services/video_info.py         54      0   100%
+TOTAL                         870      5    99%
+Required test coverage of 70% reached. Total coverage: 99.43%
+436 passed, 1 skipped in 8.82s
+
+$ flake8 app services tests
+(sin errores)
+
+# --- En local (uvicorn, ffmpeg/ffprobe del Mac) ---
+$ curl -s -F "file=@media/bbb_20s.mp4" http://localhost:8000/video/info
+{"container":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","format_long_name":"QuickTime / MOV","duration_s":20.011,"size_bytes":2054511,"bit_rate":821366,"nb_streams":2},"video":{"codec_name":"h264","codec_long_name":"H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10","profile":"Constrained Baseline","level":13,"width":320,"height":180,"fps":24.0,"pix_fmt":"yuv420p","bit_rate":656143,"nb_frames":480},"audio":{"codec_name":"aac","sample_rate":48000,"channels":2,"channel_layout":"stereo","bit_rate":160874}}
+HTTP 200, 0.056009 s
+$ curl -s -F "file=@media/no_video.txt" http://localhost:8000/video/info
+{"detail":"El archivo no es un vídeo válido o está corrupto."}
+HTTP 400
+$ curl -s -F "file=@media/vacio.mp4" http://localhost:8000/video/info
+{"detail":"El archivo está vacío."}
+HTTP 400
+$ curl -s -F "file=@media/solo_audio.wav" http://localhost:8000/video/info
+{"detail":"El archivo no tiene ninguna pista de vídeo."}
+HTTP 400
+$ curl -s -F "file=@media/bbb.mp4" http://localhost:8000/video/info
+{"detail": "El archivo es demasiado grande (máximo 20 MB)."}
+HTTP 413
+$ curl -s -X POST http://localhost:8000/video/info
+{"detail":[{"type":"missing","loc":["body","file"],"msg":"Field required","input":null}]}
+HTTP 422
+
+# --- En Docker (docker compose up --build -d) ---
+$ curl -s -F "file=@media/bbb_20s.mp4" http://localhost:8000/video/info
+(el mismo JSON que en local)
+HTTP 200, 0.254645 s
+$ curl -s -F "file=@media/bbb_20s_chroma_444.mp4" http://localhost:8000/video/info
+{... "profile":"High 4:4:4 Predictive","level":12, ... "pix_fmt":"yuv444p","bit_rate":169208,"nb_frames":480}, ...}
+HTTP 200
+no_video.txt -> 400, vacio.mp4 -> 400, solo_audio.wav -> 400 (sin pista de vídeo), bbb.mp4 -> 413
+
+$ docker compose logs ffmpeg | tail -8
+ffmpeg-1  | 2026-12-21T16:09:11Z [worker] 03deb9cf73f74f37ad60f2f3eea14f8b empieza ffprobe (7 argumentos)
+ffmpeg-1  | 2026-12-21T16:09:11Z [worker] 03deb9cf73f74f37ad60f2f3eea14f8b termina código=0
+ffmpeg-1  | 2026-12-21T16:09:11Z [worker] 6fbe8be1a4ac4677aea4db9ee7135b63 empieza ffprobe (7 argumentos)
+ffmpeg-1  | 2026-12-21T16:09:11Z [worker] 6fbe8be1a4ac4677aea4db9ee7135b63 termina código=0
+ffmpeg-1  | 2026-12-21T16:09:12Z [worker] 5d70d46a13614cb7b270b556f0146592 empieza ffprobe (7 argumentos)
+ffmpeg-1  | 2026-12-21T16:09:12Z [worker] 5d70d46a13614cb7b270b556f0146592 termina código=1
+ffmpeg-1  | 2026-12-21T16:09:12Z [worker] 234d64a2d5494c4c97161366a395de22 empieza ffprobe (7 argumentos)
+ffmpeg-1  | 2026-12-21T16:09:12Z [worker] 234d64a2d5494c4c97161366a395de22 termina código=0
+(el código=1 es no_video.txt; el último, solo_audio.wav: ffprobe lo lee
+ bien y es la API la que da 400 por no tener vídeo. Vacío y 413 no llegan
+ al worker.)
+$ docker compose exec api ls -A /data/jobs
+(vacía: ni .probe ni .out sueltos)
+
+# ffmpeg sigue funcionando con el worker nuevo:
+$ curl -s -o media/ex4_resize_check.mp4 -F "file=@media/bbb_20s.mp4" -F width=160 -F height=90 http://localhost:8000/video/resize
+HTTP 200, 451846 bytes
+ffmpeg-1  | ... empieza ffmpeg (11 argumentos)  ... termina código=0
+ffmpeg-1  | ... empieza ffmpeg (16 argumentos)  ... termina código=0
+
+$ docker compose run --rm api pytest
+Required test coverage of 70% reached. Total coverage: 99.43%
+399 passed, 38 skipped in 37.74s
+(skips: los tests que llaman a ffmpeg/ffprobe directamente en el
+ contenedor de la API, que no los tiene; los del endpoint van por el
+ worker)
+
+$ docker compose down
+```
