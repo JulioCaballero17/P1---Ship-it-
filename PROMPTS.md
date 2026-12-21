@@ -537,28 +537,6 @@ Añade al final de `PROMPTS.md` una sección nueva con la misma estructura que l
 ### Qué hizo la IA
 (resumen corto: estructura final, qué se movió a s1/, bugs arreglados, cambios en Dockerfile y requirements, y que los tests del S1 se han RECREADO a partir de AI_REVIEW.md porque la carpeta tests/ nunca se subió)
 
-### Revisión del orquestador
-
-He revisado el trabajo del agente trabajador sin fiarme de su resumen:
-
-- **Commits** (`git log 0af06f9..HEAD`): 6 commits pequeños en `Julio-Caballero` con el formato de `CLAUDE.md` (`feat(services)`, `feat(api)`, `test`, `docs` ×3). Correcto.
-- **Git**: `git status` limpio salvo `.coverage`; `git ls-files | grep -iE '\.(mp4|...|yuv)$'` solo da los cuatro `.yuv` de `s1/`. No se ha subido ningún vídeo.
-- **Tests y estilo**: `python -m pytest -q` → `391 passed, 1 skipped`, cobertura 99,34 %; `flake8 app services tests` sin errores.
-- **Docker con BBB**: `docker compose up --build -d` y `curl -F file=@media/bbb_20s.mp4 -F mode=...  localhost:8000/video/chroma`:
-  - `4:4:4` → `200`, 761 439 B, `ffprobe`: `h264, High 4:4:4 Predictive, 320x180, yuv444p`.
-  - `4:2:0` → `200`, 773 134 B, `ffprobe`: `h264, High, 320x180, yuv420p`.
-  - `docker compose logs ffmpeg` muestra los trabajos del worker con `código=0`. Después, `docker compose down`.
-- **Prueba visual**: he extraído el fotograma de t = 12 s de la salida 4:4:4 y lo he mirado: se ve BBB normal, con colores correctos.
-- **Documentación**: `S2_RESULTS.md` tiene la sección del Ejercicio 3 (tamaños, ffprobe, crudos, tabla, comentario, capturas). `PROMPTS.md` tiene las subsecciones en el orden pedido, con *Qué tuve que arreglar a mano* vacío.
-
-**Qué le he devuelto:** nada; no ha hecho falta ninguna ronda de corrección.
-
-**Pendiente o dudoso (para Julio):**
-
-- El 4:4:4 sale **más pequeño** que el 4:2:0 en H.264. El trabajador lo explica por el offset de QP de croma que libx264 aplica en 4:4:4 (`chroma_qp_offset`); conviene que lo entiendas bien porque contradice la intuición y el profe puede preguntarlo.
-- El trabajador ha refactorizado `/video/resize` (ex2) para compartir el flujo en una función `_procesar_video`. Los tests del ex2 siguen pasando, pero es un cambio en código de un ejercicio anterior que no pedía el enunciado.
-- `docker compose run --rm api pytest` da 34 tests saltados (los que llaman a ffmpeg directamente desde el contenedor de la API, que no lo tiene). Es lo esperado.
-
 ### Qué tuve que arreglar a mano
 TODO (Julio): rellenar después de probarlo en mi Mac.
 
@@ -2634,6 +2612,28 @@ Log: `agent_logs/ex3_chroma.md`.
   ~3–4 s por modo, muy lejos de los 30 s.
 - **Test de tamaños**: solo se comprueba que 4:2:0 es el más pequeño; el
   orden 4:4:4 vs 4:2:2 no es fijo (ver la decisión del offset).
+
+### Revisión del orquestador
+
+He revisado el trabajo del agente trabajador sin fiarme de su resumen:
+
+- **Commits** (`git log 0af06f9..HEAD`): 6 commits pequeños en `Julio-Caballero` con el formato de `CLAUDE.md` (`feat(services)`, `feat(api)`, `test`, `docs` ×3). Correcto.
+- **Git**: `git status` limpio salvo `.coverage`; `git ls-files | grep -iE '\.(mp4|...|yuv)$'` solo da los cuatro `.yuv` de `s1/`. No se ha subido ningún vídeo.
+- **Tests y estilo**: `python -m pytest -q` → `391 passed, 1 skipped`, cobertura 99,34 %; `flake8 app services tests` sin errores.
+- **Docker con BBB**: `docker compose up --build -d` y `curl -F file=@media/bbb_20s.mp4 -F mode=...  localhost:8000/video/chroma`:
+  - `4:4:4` → `200`, 761 439 B, `ffprobe`: `h264, High 4:4:4 Predictive, 320x180, yuv444p`.
+  - `4:2:0` → `200`, 773 134 B, `ffprobe`: `h264, High, 320x180, yuv420p`.
+  - `docker compose logs ffmpeg` muestra los trabajos del worker con `código=0`. Después, `docker compose down`.
+- **Prueba visual**: he extraído el fotograma de t = 12 s de la salida 4:4:4 y lo he mirado: se ve BBB normal, con colores correctos.
+- **Documentación**: `S2_RESULTS.md` tiene la sección del Ejercicio 3 (tamaños, ffprobe, crudos, tabla, comentario, capturas). `PROMPTS.md` tiene las subsecciones en el orden pedido, con *Qué tuve que arreglar a mano* vacío.
+
+**Qué le he devuelto:** nada; no ha hecho falta ninguna ronda de corrección.
+
+**Pendiente o dudoso (para Julio):**
+
+- El 4:4:4 sale **más pequeño** que el 4:2:0 en H.264. El trabajador lo explica por el offset de QP de croma que libx264 aplica en 4:4:4 (`chroma_qp_offset`); conviene que lo entiendas bien porque contradice la intuición y el profe puede preguntarlo.
+- El trabajador ha refactorizado `/video/resize` (ex2) para compartir el flujo en una función `_procesar_video`. Los tests del ex2 siguen pasando, pero es un cambio en código de un ejercicio anterior que no pedía el enunciado.
+- `docker compose run --rm api pytest` da 34 tests saltados (los que llaman a ffmpeg directamente desde el contenedor de la API, que no lo tiene). Es lo esperado.
 
 ### Qué tuve que arreglar a mano
 
