@@ -1,12 +1,15 @@
-"""Router de vídeo (S2 – MPEG-4 Lab): ``POST /video/resize``.
+"""Router de vídeo (S2 – MPEG-4 Lab): ``POST /video/resize`` (ex2) y
+``POST /video/chroma`` (ex3).
 
 Aquí irán todos los endpoints de vídeo del S2. Igual que ``image.py``, el
-router no monta comandos de ffmpeg (eso es ``services/video_resize.py``):
+router no monta comandos de ffmpeg (eso es ``services/video_resize.py`` y
+``services/video_chroma.py``). Los dos endpoints siguen el mismo flujo
+(``_procesar_video``):
 
 1. Lee la subida; si está vacía -> 400.
 2. La guarda en la carpeta de ``ffmpeg_work_dir()`` con un nombre fijo.
 3. Comprueba con ffmpeg que es un vídeo (``check_video``); si no -> 400.
-4. Cambia la resolución (``resize_video``) y devuelve el MP4.
+4. Lo procesa (resolución o croma) y devuelve el MP4.
 5. Si ffmpeg falla, no está instalado o el worker no responde -> 500.
 
 Límites (punto abierto de ``CLAUDE.md``, decidido en el ex2: NO se
@@ -43,6 +46,8 @@ Fuentes:
       https://fastapi.tiangolo.com/tutorial/bigger-applications/
 """
 
+from collections.abc import Callable
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import (APIRouter, Depends, File, Form, HTTPException,
@@ -50,11 +55,13 @@ from fastapi import (APIRouter, Depends, File, Form, HTTPException,
 from fastapi.responses import Response
 
 from app.limites import limitar_concurrencia
+from app.schemas import ChromaMode
 from services.ffmpeg_runner import (FFmpegError, FFmpegTimeoutError,
                                     ffmpeg_work_dir)
+from services.video_chroma import change_video_chroma
 from services.video_resize import check_video, resize_video
 
-# prefix="/video": las rutas quedan como /video/resize.
+# prefix="/video": las rutas quedan como /video/resize y /video/chroma.
 # tags=["video"]: en /docs salen juntas bajo "video".
 # Procesa archivos -> como mucho MAX_PESADAS a la vez (app/limites.py).
 router = APIRouter(prefix="/video", tags=["video"],
@@ -69,6 +76,14 @@ RESPUESTA_MP4 = {
     },
 }
 
+RESPUESTA_MP4_CROMA = {
+    200: {
+        "content": {"video/mp4": {}},
+        "description": "El vídeo con el croma pedido, en MP4 (H.264 "
+                       "yuv444p / yuv422p / yuv420p + AAC).",
+    },
+}
+
 # Límites de ancho y alto. Mínimo 16: menos no tiene sentido para ver un
 # vídeo. Máximo 960x540 (qHD, 16:9 como Big Buck Bunny), por los 30 s de
 # espera al worker. Medido en el ex2 con docker compose (worker con 1 CPU)
@@ -78,12 +93,14 @@ ANCHO_MIN, ANCHO_MAX = 16, 960
 ALTO_MIN, ALTO_MAX = 16, 540
 
 
-def _error_500(error: Exception) -> HTTPException:
+def _error_500(error: Exception, accion: str) -> HTTPException:
     """Traduce un fallo de ffmpeg (o del worker) en un 500 con un mensaje
     claro, como en ``image.py``.
 
     Args:
         error: La excepción que ha lanzado el service.
+        accion: Qué estaba haciendo ffmpeg, para el mensaje (p. ej.
+            ``"cambiar la resolución del vídeo"``).
 
     Returns:
         La ``HTTPException`` 500 que hay que lanzar.
@@ -95,8 +112,62 @@ def _error_500(error: Exception) -> HTTPException:
     elif isinstance(error, FileNotFoundError):
         detalle = "ffmpeg no está instalado en la máquina donde corre la API."
     else:
-        detalle = "ffmpeg falló al cambiar la resolución del vídeo."
+        detalle = f"ffmpeg falló al {accion}."
     return HTTPException(status_code=500, detail=detalle)
+
+
+def _procesar_video(file: UploadFile,
+                    procesar: Callable[[Path, Path], object],
+                    accion: str) -> Response:
+    """Flujo común de los endpoints de vídeo: leer, comprobar, procesar
+    con ffmpeg y devolver el MP4.
+
+    Args:
+        file: Vídeo subido.
+        procesar: Función ``(entrada, salida)`` del service que escribe el
+            MP4 en ``salida``.
+        accion: Qué hace ``procesar``, para el mensaje del 500.
+
+    Returns:
+        Response: El MP4 (``video/mp4``).
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
+            si ffmpeg falla, no está instalado o el worker no responde.
+    """
+    datos = file.file.read()
+    if not datos:
+        raise HTTPException(status_code=400, detail="El archivo está vacío.")
+
+    with ffmpeg_work_dir() as carpeta:
+        # Nombres fijos, nunca el del cliente. La entrada no lleva
+        # extensión: ffmpeg detecta el formato mirando el contenido. La
+        # salida sí (.mp4 -> contenedor MP4).
+        entrada = carpeta / "entrada"
+        salida = carpeta / "salida.mp4"
+        entrada.write_bytes(datos)
+
+        # 1) ¿Es un vídeo? Un FFmpegError aquí es culpa del archivo -> 400.
+        #    Pero si el worker no responde o falta ffmpeg, es nuestro -> 500.
+        try:
+            check_video(entrada)
+        except (FFmpegTimeoutError, FileNotFoundError) as error:
+            raise _error_500(error, accion)
+        except FFmpegError:
+            raise HTTPException(
+                status_code=400,
+                detail="El archivo no es un vídeo válido o está corrupto.",
+            )
+
+        # 2) Procesar. Aquí cualquier fallo es un 500.
+        try:
+            procesar(entrada, salida)
+        except (FFmpegError, FileNotFoundError) as error:
+            raise _error_500(error, accion)
+
+        # Leer DENTRO del "with": al salir, la carpeta se borra.
+        mp4 = salida.read_bytes()
+    return Response(content=mp4, media_type="video/mp4")
 
 
 @router.post("/resize", response_class=Response, responses=RESPUESTA_MP4)
@@ -130,36 +201,47 @@ def resize_video_endpoint(
     """
     # Endpoint "def" (no async): FastAPI lo ejecuta en un hilo, así que
     # leer el archivo y esperar a ffmpeg no bloquea al resto de la API.
-    datos = file.file.read()
-    if not datos:
-        raise HTTPException(status_code=400, detail="El archivo está vacío.")
+    # lambda: "congela" width y height y deja una función (entrada, salida).
+    return _procesar_video(
+        file,
+        lambda entrada, salida: resize_video(entrada, salida, width, height),
+        "cambiar la resolución del vídeo",
+    )
 
-    with ffmpeg_work_dir() as carpeta:
-        # Nombres fijos, nunca el del cliente. La entrada no lleva
-        # extensión: ffmpeg detecta el formato mirando el contenido. La
-        # salida sí (.mp4 -> contenedor MP4).
-        entrada = carpeta / "entrada"
-        salida = carpeta / "salida.mp4"
-        entrada.write_bytes(datos)
 
-        # 1) ¿Es un vídeo? Un FFmpegError aquí es culpa del archivo -> 400.
-        #    Pero si el worker no responde o falta ffmpeg, es nuestro -> 500.
-        try:
-            check_video(entrada)
-        except (FFmpegTimeoutError, FileNotFoundError) as error:
-            raise _error_500(error)
-        except FFmpegError:
-            raise HTTPException(
-                status_code=400,
-                detail="El archivo no es un vídeo válido o está corrupto.",
-            )
+@router.post("/chroma", response_class=Response,
+             responses=RESPUESTA_MP4_CROMA)
+def chroma_video_endpoint(
+    file: Annotated[UploadFile, File(description="Vídeo a recodificar "
+                                                 "(MP4, MKV, MOV...).")],
+    mode: Annotated[ChromaMode, Form(description="Submuestreo de croma: "
+                                                 "4:4:4, 4:2:2 o 4:2:0.")],
+) -> Response:
+    """Recodifica el vídeo en H.264 con el submuestreo de croma elegido y
+    lo devuelve en MP4 (y, si tiene audio, AAC).
 
-        # 2) Cambiar la resolución. Aquí cualquier fallo es un 500.
-        try:
-            resize_video(entrada, salida, width, height)
-        except (FFmpegError, FileNotFoundError) as error:
-            raise _error_500(error)
+    Mismo encoder y mismos ajustes en los tres modos (solo cambia el
+    ``pix_fmt``: ``yuv444p``, ``yuv422p`` o ``yuv420p``), para poder
+    comparar los tamaños. OJO: 4:4:4 y 4:2:2 usan los perfiles High 4:4:4
+    Predictive y High 4:2:2 de H.264, que muchos navegadores no
+    reproducen (VLC o ffplay sí).
 
-        # Leer DENTRO del "with": al salir, la carpeta se borra.
-        mp4 = salida.read_bytes()
-    return Response(content=mp4, media_type="video/mp4")
+    Args:
+        file: Vídeo subido (como mucho 20 MB).
+        mode: ``"4:4:4"``, ``"4:2:2"`` o ``"4:2:0"`` (otro valor -> 422).
+
+    Returns:
+        Response: El MP4 (``video/mp4``), con la misma resolución.
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
+            si ffmpeg falla (p. ej. tamaño impar en 4:2:0), no está
+            instalado o el worker no responde.
+    """
+    # mode.value es el texto ("4:2:0"), que es lo que espera el service.
+    return _procesar_video(
+        file,
+        lambda entrada, salida: change_video_chroma(entrada, salida,
+                                                    mode.value),
+        "cambiar el submuestreo de croma del vídeo",
+    )
