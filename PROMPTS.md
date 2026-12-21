@@ -3232,3 +3232,103 @@ Required test coverage of 70% reached. Total coverage: 99.47%
 
 $ docker compose down
 ```
+
+## Ejercicio 6 – Contador de pistas
+
+### Prompt
+
+<!-- PROMPT_EX6 -->
+
+### Log del agente
+
+[agent_logs/ex6_tracks.md](agent_logs/ex6_tracks.md)
+
+### Qué hizo la IA
+
+- **Refactor del ex4 (2 commits `refactor:`)**: en `services/video_info.py`, `_a_int` y `_texto` pasan a ser públicas (`a_int`, `texto`) para reutilizarlas; en `app/routers/video.py`, el flujo de `/video/info` (leer, carpeta de trabajo, ffprobe, errores 400/500) pasa a `_analizar_con_ffprobe`, que ahora comparten `/video/info` y `/video/tracks`. Los tests del ex4 siguen pasando sin tocarlos.
+- **Service** `services/video_tracks.py`: `summarize_tracks` (función pura sobre el JSON de ffprobe) y `count_tracks` (llama a `probe` del ex4 y resume). Devuelve `total`, `by_type` (con `collections.Counter`) y `tracks` (`index`, `type`, `codec`, `codec_long_name`, `language`, `title`, `channels`, `width`, `height`).
+- **Endpoint** `POST /video/tracks` con `response_model=VideoTracksOut` (`TrackOut` + `VideoTracksOut` en `app/schemas.py`). Errores como `/video/info`, más un 400 si no hay ninguna pista.
+- **Tests**: `tests/test_video_tracks.py` (10: JSON del MP4 del ex5, MKV con etiquetas en mayúsculas y subtítulos, campos que faltan, sin pistas, comando de ffprobe parcheado, y con ffprobe de verdad: 1 vídeo + 2 audios y solo vídeo) y `tests/test_api_video_tracks.py` (12). Nuevo helper `generar_video_con_audios` en `tests/helpers.py` (vídeo + N audios AAC/AC3 con idioma).
+- **README** (fila de la tabla) y `S2_RESULTS.md` (las dos respuestas JSON reales).
+
+### Decisiones
+
+- **Sin pista de vídeo NO es error.** `/video/info` da 400 si no hay vídeo porque resume la pista de vídeo; un contador de pistas puede contar un WAV (1 pista de audio) sin problema. "Errores como en `/video/info`" lo he leído como: vacío → 400, ffprobe no lo lee → 400, worker parado / sin ffprobe → 500. Solo se añade un 400 si ffprobe no encuentra **ninguna** pista.
+- **Reutilizar `probe` tal cual** (con `-show_format` además de `-show_streams`): la salida de `format` sobra, pero así no hay una segunda función que casi repite la del ex4. El coste es mínimo (unos bytes más de JSON).
+- **Título = etiqueta `title` o, si no está, `name`.** En MP4 ffprobe da como `name` el título que el ex5 puso con `-metadata:s:a:N title=...` (caja `udta/name`); en MKV sale como `title`. Sin esto, el MP4 del ex5 saldría con todos los títulos a `null`.
+- **Idioma `und` → `null`.** `und` es el código ISO 639-2 de "sin determinar": no aporta nada y así `null` significa siempre "sin idioma".
+- **Claves de las etiquetas en minúsculas**: algunos MKV las escriben como `LANGUAGE`/`TITLE`.
+- **`channels` solo en audio y `width`/`height` solo en vídeo** ("si aplica"); en el resto, `null`. `type` es texto libre (no un enum) porque ffprobe puede dar también `attachment` o nada; sin tipo se cuenta como `unknown` en `by_type`.
+- **`_analizar_con_ffprobe` en el router** en vez de copiar el bloque `try/except` de `/video/info`: el enunciado pide no duplicar código y los errores tienen que ser los mismos.
+- **Sin captura**: el resultado es un JSON, no una imagen ni un vídeo; la prueba son las respuestas en `S2_RESULTS.md`.
+
+### Qué tuve que arreglar a mano
+
+### Cómo lo he verificado
+
+```text
+$ python -m pytest -v
+services/video_info.py           72      0   100%
+services/video_tracks.py         25      0   100%
+app/routers/video.py             98      0   100%
+TOTAL                           985      5    99%
+Required test coverage of 70% reached. Total coverage: 99.49%
+503 passed, 1 skipped in 9.85s
+
+$ flake8 app services tests
+(sin errores)
+
+# --- En local (uvicorn, ffprobe del Mac) ---
+$ curl -s -F "file=@media/bbb_container.mp4" http://localhost:8000/video/tracks
+HTTP 200 -> total 4, by_type {"video": 1, "audio": 3}
+  0 video h264 320x180 | 1 audio aac 1 canal eng "AAC mono"
+  2 audio mp3 2 canales eng "MP3 estéreo 96 kb/s" | 3 audio ac3 2 canales eng "AC3 estéreo 192 kb/s"
+$ curl -s -F "file=@media/bbb_20s.mp4" http://localhost:8000/video/tracks
+HTTP 200 -> total 2, by_type {"video": 1, "audio": 1}
+  0 video h264 320x180 | 1 audio aac 2 canales
+(JSON completos en S2_RESULTS.md)
+$ curl -F file=@media/sin_audio.mp4 ...
+{"total":1,"by_type":{"video":1},"tracks":[{"index":0,"type":"video","codec":"h264",...,"width":64,"height":48}]}
+HTTP 200
+$ curl -F file=@media/solo_audio.wav ...
+{"total":1,"by_type":{"audio":1},"tracks":[{"index":0,"type":"audio","codec":"pcm_s16le","codec_long_name":"PCM signed 16-bit little-endian",...,"channels":1,...}]}
+HTTP 200
+$ curl -F file=@media/no_video.txt ...
+{"detail":"El archivo no es un vídeo válido o está corrupto."}
+HTTP 400
+$ curl -F file=@media/vacio.mp4 ...
+{"detail":"El archivo está vacío."}
+HTTP 400
+$ curl -X POST http://localhost:8000/video/tracks
+{"detail":[{"type":"missing","loc":["body","file"],"msg":"Field required","input":null}]}
+HTTP 422
+(uvicorn parado al acabar)
+
+# --- En Docker (docker compose up --build -d) ---
+$ curl -s -F "file=@media/bbb_container.mp4" http://localhost:8000/video/tracks
+HTTP 200, 0.580914 s
+4 {'video': 1, 'audio': 3} [(0, 'video', 'h264', None, None, None), (1, 'audio', 'aac', 'eng', 'AAC mono', 1), (2, 'audio', 'mp3', 'eng', 'MP3 estéreo 96 kb/s', 2), (3, 'audio', 'ac3', 'eng', 'AC3 estéreo 192 kb/s', 2)]
+$ curl -s -F "file=@media/bbb_20s.mp4" http://localhost:8000/video/tracks
+HTTP 200, 0.457609 s
+2 {'video': 1, 'audio': 1} [(0, 'video', 'h264', None, None, None), (1, 'audio', 'aac', None, None, 2)]
+no_video.txt -> 400, vacio.mp4 -> 400 (los mismos mensajes)
+docker == local (bbb_container)    # el JSON de Docker es idéntico al de local
+
+$ docker compose logs ffmpeg | tail -8
+ffmpeg-1  | 2026-12-21T18:01:49Z [worker] arrancado, vigilando /data/jobs
+ffmpeg-1  | 2026-12-21T18:01:55Z [worker] 1d459ca5... empieza ffprobe (7 argumentos)
+ffmpeg-1  | 2026-12-21T18:01:55Z [worker] 1d459ca5... termina código=0
+ffmpeg-1  | 2026-12-21T18:01:55Z [worker] 998b763b... empieza ffprobe (7 argumentos)
+ffmpeg-1  | 2026-12-21T18:01:55Z [worker] 998b763b... termina código=0
+ffmpeg-1  | 2026-12-21T18:01:56Z [worker] 32560add... empieza ffprobe (7 argumentos)
+ffmpeg-1  | 2026-12-21T18:01:56Z [worker] 32560add... termina código=1
+(una llamada a ffprobe por petición; código=1 = no_video.txt; el vacío no llega al worker)
+$ docker compose exec api ls -A /data/jobs
+(vacía)
+
+$ docker compose run --rm api pytest -q
+Required test coverage of 70% reached. Total coverage: 99.49%
+461 passed, 43 skipped in 48.20s
+
+$ docker compose down
+```
