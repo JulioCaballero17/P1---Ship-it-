@@ -3647,3 +3647,151 @@ screenshots/s2/ex7_mv_pan.png        flechas largas en el cielo liso (vectores d
 screenshots/s2/ex7_mv_synthetic.png  cuadrado -> flechas a la derecha; fondo -> puntos
 screenshots/s2/ex7_mv_ghost_crf.png  CRF 23 / CRF 18 / sin recodificar en un fotograma I
 ```
+
+## Ejercicio 8 – Histograma YUV
+
+### Prompt
+
+<!-- PROMPT_EX8 -->
+
+### Log del agente
+
+[agent_logs/ex8_histogram.md](agent_logs/ex8_histogram.md)
+
+### Qué hizo la IA
+
+- **Service** `services/video_histogram.py` (`draw_yuv_histogram`): una sola
+  llamada a `run_ffmpeg` con un `-filter_complex` que hace:
+  1. `format=yuv420p|yuv422p|yuv444p`, para que el histograma se mida
+     siempre en YUV;
+  2. `split`;
+  3. a un lado, el vídeo con `scale` + `pad` a 640x360 sin deformar;
+  4. al otro, `histogram` en modo `stack` con Y, U y V, que mide
+     256x360;
+  5. `hstack`;
+  6. `format=yuv420p`.
+
+  Sale un MP4 H.264 de 896x360, sin audio.
+- **Endpoint** `POST /video/histogram` en `app/routers/video.py`. Usa el
+  mismo flujo que `/video/resize` y `/video/motion-vectors`
+  (`_procesar_video`): 400 si está vacío o no es un vídeo, 500 si ffmpeg
+  falla o el worker no responde.
+- **Tests**:
+  - `tests/test_video_histogram.py` (12): el comando exacto con
+    `subprocess.run` parcheado, y con ffmpeg de verdad. Con vídeos de un
+    solo color mira en qué columna está el pico de cada gráfica: rojo →
+    Y=81, U=90, V=240, también con la entrada en RGB (FFV1 `gbrp`); gris
+    → U=V=128. También comprueba un tamaño impar en 4:4:4 y las bandas
+    negras.
+  - `tests/test_api_video_histogram.py` (9).
+  - Helpers nuevos en `tests/helpers.py`: `generar_video_de_color`,
+    `picos_yuv`, `cerca` y `ROJO_YUV`.
+- **Docs**:
+  - Fila en `README.md`.
+  - `S2_RESULTS.md`, Ejercicio 8: la captura, el comando con una tabla de
+    cada pieza, la prueba de YUV contra RGB, cómo leer el histograma con
+    medidas reales de 3 fotogramas de BBB, el límite de duración en
+    Docker y los errores.
+  - Captura `screenshots/s2/ex8_histogram.png`.
+- Commits:
+  - `feat(services): draw YUV histogram next to the video with ffmpeg`
+  - `feat(api): add POST /video/histogram`
+  - `docs: document POST /video/histogram in README`
+  - `docs: add ex8 YUV histogram results and screenshot`
+  - y este (`docs: add S2 ex8 section to PROMPTS.md`).
+
+### Decisiones
+
+- **Vídeo y histograma lado a lado (`hstack`), con salida de tamaño fijo
+  896x360.** El histograma en modo `stack` mide 256 de ancho y
+  3 x (`level_height` + `scale_height`) de alto. Con 108 + 12 salen
+  exactamente 360, la altura del vídeo a 640x360 (16:9, como BBB), así
+  que `hstack` no necesita escalar el histograma (escalarlo emborronaría
+  las barras de 1 px). Lo descartado:
+  - debajo (`vstack` con `parade`): habría que igualar anchos de 768;
+  - el histograma a la altura nativa del vídeo (180): 3 gráficas de 48
+    px no se leen.
+- **El vídeo se escala a 640x360 aunque sea más pequeño (BBB es
+  320x180).** Así las gráficas tienen un tamaño legible y la salida es
+  siempre igual. `pad` añade bandas negras si no es 16:9, en vez de
+  deformarlo.
+- **`format=yuv420p|yuv422p|yuv444p` antes de `histogram`, y no un
+  formato fijo.** Con una lista, ffmpeg no toca la entrada si ya está en
+  uno de esos formatos, así que las muestras de U/V son las reales, sin
+  interpolar ni promediar. Si es RGB o de 10 bits, la convierte. Probado:
+  sin el `format`, un vídeo RGB da los picos de RGB (254, 0, 0); con él,
+  los de YUV (81, 90, 240).
+- **`split` antes de `scale`**: el histograma cuenta los píxeles del
+  fotograma original, no los del escalado.
+- **Sin audio (`-an`)**, como en el ex7: el resultado es una
+  visualización.
+- **`-crf 18`**: mismo motivo que en el ex7. Son líneas finas de 1 px.
+- **Escala lineal** (`levels_mode` por defecto) y colores por defecto
+  (blanco sobre negro). Así la barra de escala de debajo de cada gráfica
+  sale en color y deja ver qué componente es (Y gris, U verde→violeta,
+  V verde→rojo).
+- **No se cambia ningún límite.** En Docker, 40 s de BBB tardan 21 s y
+  60 s dan 500 por el timeout de 30 s. Queda documentado en el docstring,
+  el README y `S2_RESULTS.md`.
+- **Corregido antes de commitear**: el primer docstring decía que
+  `hstack` falla sin `setsar=1`. Lo probé, no falla, y lo cambié por el
+  motivo real: sin `setsar`, el MP4 heredaría un SAR no cuadrado y el
+  reproductor estiraría todo.
+
+### Qué tuve que arreglar a mano
+
+### Cómo lo he verificado
+
+```text
+# --- Prototipo y prueba YUV contra RGB (ffmpeg 9.1 en el Mac) ---
+$ ffmpeg -h filter=histogram | grep -E "level_height|display_mode|components"
+   level_height      <int>   set level height (from 50 to 2048) (default 200)
+   display_mode      <int>   set display mode (from 0 to 2) (default stack)
+   components        <int>   set color components to display (from 1 to 15) (default 7)
+$ ffmpeg -f lavfi -i color=c=red:size=64x48:rate=10:duration=1 -c:v ffv1 -pix_fmt gbrp red_gbrp.mkv
+picos con "histogram"                                     -> [254, 0, 0]   (RGB)
+picos con "format=yuv420p|yuv422p|yuv444p,histogram"      -> [81, 90, 240] (YUV)
+$ ffprobe ... (format=yuv420p,histogram)  -> width=256 height=636 pix_fmt=yuv444p
+
+# --- Tests y estilo ---
+$ python -m pytest -v
+tests/test_api_video_histogram.py ... 9 PASSED
+tests/test_video_histogram.py ... 12 PASSED
+services/video_histogram.py 14 0 100%
+TOTAL 1016 5 99%
+Required test coverage of 70% reached. Total coverage: 99.51%
+======================= 542 passed, 1 skipped in 11.87s ========================
+$ flake8 app services tests
+(sin errores)
+
+# --- Local (uvicorn --port 8000) ---
+$ curl -F "file=@media/bbb_20s.mp4" -o media/ex8_hist_local.mp4 localhost:8000/video/histogram
+HTTP 200  video/mp4  2458087 bytes       (0,7 s)
+$ ffprobe ... media/ex8_hist_local.mp4
+codec_name=h264 profile=High width=896 height=360 pix_fmt=yuv420p nb_frames=480 duration=20.000000
+$ curl -F "file=@media/no_video.txt" ...   {"detail":"El archivo no es un vídeo válido o está corrupto."}  HTTP 400
+$ curl -F "file=@media/vacio.mp4" ...      {"detail":"El archivo está vacío."}  HTTP 400
+$ curl -X POST localhost:8000/video/histogram    {"detail":[{"type":"missing",...}]}  HTTP 422
+(uvicorn parado al acabar)
+
+# --- Docker (docker compose up --build -d; worker con ffmpeg 8.1.4) ---
+$ curl -F "file=@media/bbb_20s.mp4" -o media/ex8_hist_docker.mp4 localhost:8000/video/histogram
+HTTP 200  video/mp4  2454495 bytes       (10,7 s)
+$ ffprobe ... media/ex8_hist_docker.mp4
+codec_name=h264 width=896 height=360 pix_fmt=yuv420p nb_frames=480
+no_video.txt -> 400, vacío -> 400 (mismos mensajes)
+40 s de bbb.mp4 -> HTTP 200 en 21,3 s ; 60 s -> HTTP 500 en 30,5 s (timeout)
+$ docker compose logs ffmpeg | tail
+[worker] ... empieza ffmpeg (11 argumentos)    termina código=0    (check_video)
+[worker] ... empieza ffmpeg (15 argumentos)    termina código=0    (el histograma, 9 s)
+[worker] ... empieza ffmpeg (11 argumentos)    termina código=183  (no_video.txt)
+$ docker compose run --rm api pytest -q tests/test_video_histogram.py tests/test_api_video_histogram.py --no-cov
+14 passed, 7 skipped in 6.35s     (los 7 skip: tests del service con ffmpeg real; la imagen de la API no tiene ffmpeg)
+$ docker compose down
+
+# --- Fotogramas mirados con Read ---
+media/ex8_local_1.png   título oscuro: Y estrecha a la izquierda, U y V = un pico fino en 128
+media/ex8_local_6.png   nubes + árboles: Y cargada a la derecha, U/V estrechas, V con pico > 128
+media/ex8_local_17.png  pájaro y cielo azul: U desplazada a la derecha (azul)
+screenshots/s2/ex8_histogram.png  (t = 6 s, salida de Docker): vídeo + las 3 gráficas con sus barras de escala
+```
