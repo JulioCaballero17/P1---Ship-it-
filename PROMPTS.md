@@ -2391,6 +2391,20 @@ Pregúntame antes de inventártelo.
 
 ### Qué tuve que arreglar a mano
 
+- El recorte `media/bbb_20s.mp4` no estaba hecho (me salté ese paso). El
+  agente lo detectó, me preguntó y lo creó con
+  `ffmpeg -i media/bbb.mp4 -t 20 -c copy media/bbb_20s.mp4` (2,05 MB).
+- Tamaño máximo: el agente midió en Docker (worker con 1 CPU y 30 s de
+  espera) que el recorte tardaba 17 s a 960x540, 26,7 s a 1280x720 y 59 s a
+  1920x1080 (500 por timeout). Elegí limitar a 960x540: el original es
+  320x180, así que escalar más no añade detalle, y 720p dejaba muy poco
+  margen. Está en un commit aparte (`fix:`).
+- Limitación conocida que no he cambiado (no lo pide el enunciado): una
+  imagen PNG/JPG pasaría la comprobación de "es un vídeo" y saldría un MP4
+  de un solo fotograma.
+- Captura de `/docs` con el endpoint funcionando en Docker:
+  `screenshots/s2/ex2_docs_video_resize.png`.
+
 ### Cómo lo he verificado
 
 ```text
