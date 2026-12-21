@@ -393,7 +393,7 @@ def bbb_container_endpoint(
         except InicioFueraDelVideoError as error:
             raise HTTPException(
                 status_code=400,
-                detail=f"start está fuera del vídeo: {error}.",
+                detail=f"El recorte no puede empezar ahí: {error}.",
             )
         except (FFmpegError, FileNotFoundError) as error:
             # Worker parado, ffmpeg sin instalar o ffmpeg falla al crear
