@@ -19,9 +19,10 @@ Se comunican por un volumen compartido, no por la red. Abajo está el diagrama.
 | `POST /image/chroma` | Pasa la imagen por 4:4:4, 4:2:2 o 4:2:0 (con ffmpeg) | imagen + `mode` | PNG |
 | `POST /jpeg/encode` | Nuestro mini-JPEG del S1 (en gris): tamaño estimado y PSNR | imagen + `q` (1..100, por defecto 50) | JSON |
 | `POST /battle` | JPEG vs JPEG 2000 con un tamaño máximo: PSNR y SSIM de cada uno | imagen + `target_bytes` (500..20 000 000) | JSON |
-| `POST /video/resize` | Cambia la resolución de un vídeo a `width`x`height` exactos (con ffmpeg; si la proporción cambia, se deforma) | vídeo (máx. 20 MB) + `width` (16..960, par) + `height` (16..540, par) | MP4 (H.264 + AAC) |
-| `POST /video/chroma` | Recodifica un vídeo en H.264 con el submuestreo de croma elegido (mismos ajustes en los tres modos; 4:4:4 y 4:2:2 no se ven en muchos navegadores) | vídeo (máx. 20 MB) + `mode` (`4:4:4`, `4:2:2` o `4:2:0`) | MP4 (H.264 `yuv444p`/`yuv422p`/`yuv420p` + AAC) |
-| `POST /video/info` | Lee un vídeo con ffprobe y devuelve sus datos principales: contenedor, duración, tamaño, bitrate; codec, profile, level, tamaño, fps, `pix_fmt` y fotogramas del vídeo; codec, frecuencia, canales y bitrate del audio (lo que ffprobe no dé sale `null`) | vídeo (máx. 20 MB) | JSON |
+| `POST /video/resize` | Cambia la resolución de un vídeo a `width`x`height` exactos (con ffmpeg; si la proporción cambia, se deforma) | vídeo (máx. 100 MB) + `width` (16..960, par) + `height` (16..540, par) | MP4 (H.264 + AAC) |
+| `POST /video/chroma` | Recodifica un vídeo en H.264 con el submuestreo de croma elegido (mismos ajustes en los tres modos; 4:4:4 y 4:2:2 no se ven en muchos navegadores) | vídeo (máx. 100 MB) + `mode` (`4:4:4`, `4:2:2` o `4:2:0`) | MP4 (H.264 `yuv444p`/`yuv422p`/`yuv420p` + AAC) |
+| `POST /video/info` | Lee un vídeo con ffprobe y devuelve sus datos principales: contenedor, duración, tamaño, bitrate; codec, profile, level, tamaño, fps, `pix_fmt` y fotogramas del vídeo; codec, frecuencia, canales y bitrate del audio (lo que ffprobe no dé sale `null`) | vídeo (máx. 100 MB) | JSON |
+| `POST /video/bbb-container` | Recorta el vídeo a 20 s y lo empaqueta en un MP4 con 4 pistas: el vídeo original sin recodificar + audio AAC mono + MP3 estéreo 96 kb/s + AC3 192 kb/s (un solo comando de ffmpeg; el vídeo tiene que tener audio) | vídeo (máx. 100 MB) + `start` (segundos, >= 0, por defecto 0) | MP4 (4 pistas) |
 
 La documentación interactiva (Swagger) está en **http://localhost:8000/docs**: desde ahí se puede probar todo sin escribir ningún comando.
 
@@ -233,7 +234,7 @@ Para cada codec busca la mejor calidad que cabe en `target_bytes` (archivos de v
 | Código | Cuándo |
 |---|---|
 | 400 | El archivo no es una imagen, está vacío o es demasiado pequeño |
-| 413 | El archivo pesa más de 20 MB o la imagen tiene más de 4 megapíxeles (2048x2048) |
+| 413 | El archivo pesa más de 20 MB (100 MB en `/video/*`) o la imagen tiene más de 4 megapíxeles (2048x2048) |
 | 422 | Falta un campo o un valor está fuera de rango (por ejemplo `factor=1` o `r=300`) |
 | 500 | ffmpeg ha fallado o el contenedor de FFmpeg no responde |
 | 503 | La API ya está procesando 4 imágenes a la vez: vuelve a intentarlo en unos segundos (cabecera `Retry-After`) |
@@ -285,6 +286,7 @@ Variables de entorno que lee la API (en `docker-compose.yml` ya están puestas):
 | `FFMPEG_SHARED_DIR` | `/data` | Dónde está montado el volumen compartido |
 | `FFMPEG_TIMEOUT` | `30` | Segundos que la API espera al worker antes de dar un 500 |
 | `MAX_UPLOAD_BYTES` | `20971520` (20 MB) | Tamaño máximo de una petición (si no, 413) |
+| `MAX_VIDEO_UPLOAD_BYTES` | `104857600` (100 MB) | Tamaño máximo de una petición a `/video/*` (si no, 413). S2 ex5: para que quepa Big Buck Bunny completo (62 MB) |
 | `MAX_IMAGE_PIXELS` | `4194304` (2048x2048) | Píxeles máximos de una imagen (si no, 413) |
 | `MAX_HEAVY_REQUESTS` | `4` | Imágenes que se procesan a la vez (si no, 503) |
 
