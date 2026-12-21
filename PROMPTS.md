@@ -3401,3 +3401,168 @@ Required test coverage of 70% reached. Total coverage: 99.49%
 
 $ docker compose down
 ```
+
+## Ejercicio 7 – Macroblocks y motion vectors
+
+### Prompt
+
+<!-- PROMPT_EX7 -->
+
+### Log del agente
+
+[agent_logs/ex7_motion_vectors.md](agent_logs/ex7_motion_vectors.md)
+
+### Qué hizo la IA
+
+- **Paso 0**: apuntó en `S2_RESULTS.md` su primer comando sin probar nada
+  (`-flags2 +export_mvs -debug vis_mb_type ... -vf codecview=mv=pf+bf+bb`)
+  y lo commiteó solo.
+- **Probar y arreglar**: el primer comando falla (`vis_mb_type` ya no
+  existe en ffmpeg 9.1 ni en el 8.1.4 de Alpine). Sin él salen vectores
+  pero no bloques. Mirando `ffmpeg -h filter=codecview` encontró
+  `block=1`, que necesita `-export_side_data +venc_params` para dibujar
+  los macroblocks de 16x16. Comprobó con un vídeo sintético (fondo quieto
+  y un cuadrado que se mueve) que hay flechas donde algo se mueve y
+  puntos en el fondo, que apuntan hacia donde va el movimiento, y que
+  con las opciones del decoder después de `-i` no sale nada y ffmpeg no
+  avisa.
+- **Service** `services/video_motion.py` (`draw_motion_vectors`) y
+  **endpoint** `POST /video/motion-vectors` (mismo flujo
+  `_procesar_video` que `/video/resize`).
+- Mirando fotogramas I de la salida encontró **puntos fantasma** que
+  venían de recodificar con CRF 23. Commit `fix:` aparte para pasar a
+  `-crf 18`.
+- **Tests**: `tests/test_video_motion.py` (9: comando exacto, opciones
+  del decoder antes de `-i`, sin `vis_mb_type`, errores; y con ffmpeg de
+  verdad: MP4 válido, rejilla en los bordes de cada bloque de 16, nada en
+  el fotograma I, flechas en el cuadrado y solo un punto por bloque en el
+  fondo) y `tests/test_api_video_motion.py` (9). Helpers nuevos:
+  `generar_video_con_movimiento` y `fotograma_gris`.
+- **Docs**: README (fila de la tabla), `S2_RESULTS.md` (primer comando,
+  qué estaba mal, comando final, resultado) y 4 capturas
+  `screenshots/s2/ex7_mv_*.png`.
+
+### Decisiones
+
+- **Macroblocks con `codecview=block=1` + `venc_params`, no con
+  `drawgrid`.** Sale la rejilla de los macroblocks que exporta el decoder
+  (16x16 en H.264), no una rejilla dibujada a mano. Limitación: no se ve
+  la partición interna (16x8, 8x8, 4x4) porque FFmpeg no la exporta. En
+  BBB da igual: hay ~1 vector por macroblock (239 por fotograma P para
+  240 macroblocks).
+- **`mv=pf+bf+bb`** aunque BBB no tenga B: con vídeos que sí tengan B
+  también salen sus vectores, y no cuesta nada.
+- **Sin audio** (`-map 0:v:0 -an`): es una visualización; el enunciado
+  dice que sin audio está bien.
+- **`-crf 18`** en vez del 23 por defecto: con 23 salían puntos fantasma
+  en los fotogramas I (ver *Qué estaba mal*, punto 5). Cuesta ~1,8x más
+  bytes (1,45 MB por 20 s a 320x180), pero si no, la visualización
+  engaña.
+- **Resolución original, sin ampliar.** Con 320x180 las flechas son
+  cortas (unos píxeles). Ampliar antes de `codecview` no sirve: los
+  vectores vienen en píxeles del original y el *side data* no se escala
+  con la imagen. Ampliar después solo agranda el vídeo. Para las
+  capturas sí he ampliado x2 o x4 sin suavizar (`flags=neighbor`).
+- **Sin límite de duración propio.** Se usa el timeout de 30 s que ya
+  hay. Medido en Docker: 20 s de BBB → 2,7 s; BBB entero (10 min) → 500
+  por timeout. No lo cambio (el enunciado común dice que no se toquen los
+  límites); queda documentado en el docstring y en el README.
+- **Recorte con más movimiento** `media/bbb_60s_10s.mp4` (`-ss 60 -t 10
+  -c copy` de BBB) y elegir los fotogramas buscándolos automáticamente
+  (los que más píxeles cambian con `codecview=mv=pf`), no a ojo: los
+  primeros que elegí (2 s y 18 s) resultaron ser fotogramas I, sin
+  vectores.
+
+### Qué tuve que arreglar a mano
+
+### Cómo lo he verificado
+
+```text
+# --- Primer comando (tal cual) ---
+$ ffmpeg -version | head -1                      # Mac
+ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers
+$ docker compose run --rm --entrypoint sh ffmpeg -c 'ffmpeg -version | head -1'
+ffmpeg version 8.1.4 Copyright (c) 2000-2026 the FFmpeg developers
+$ ffmpeg -flags2 +export_mvs -debug vis_mb_type -i media/bbb_20s.mp4 \
+    -vf codecview=mv=pf+bf+bb -c:v libx264 -an media/bbb_mv_first.mp4
+[h264] [Eval] Undefined constant or missing '(' in 'vis_mb_type'
+[h264] Unable to parse "debug" option value "vis_mb_type"
+Error applying decoder options: Invalid argument
+Exiting with exit code -22
+$ ffmpeg -h filter=codecview | grep -E "block|qp"     # en los dos ffmpeg
+   qp                <boolean>    ..FV....... (default false)
+   block             <boolean>    ..FV....... set block partitioning structure to visualize (default false)
+
+# --- Comprobaciones a mano (fotogramas mirados con Read) ---
+sin -export_side_data +venc_params, block=1      -> sin rejilla
+-flags2 +export_mvs DESPUÉS de -i                -> sin flechas, sin aviso
+cuadrado a 5 px/fotograma hacia la derecha       -> flechas -> en el cuadrado, puntos en el fondo
+$ ffmpeg -flags2 +export_mvs -i media/bbb_20s.mp4 -vf "select='between(n,430,434)',showinfo" -f null -
+n:0 type:P side data - Motion vectors: (9560 bytes)
+n:1 type:P side data - Motion vectors: (9440 bytes)
+n:2 type:I                                       (sin vectores)
+n:3 type:P side data - Motion vectors: (8240 bytes)
+fotograma 432 (I) de la salida con CRF 23        -> puntos fantasma; con CRF 18 casi nada
+$ ffprobe ... media/bbb_20s_mv_local.mp4 | sed -n 433p   # tipo en la salida
+B
+
+# --- Tests y estilo ---
+$ python -m pytest -v
+tests/test_api_video_motion.py ... 9 PASSED
+tests/test_video_motion.py ... 9 PASSED
+services/video_motion.py          7      0   100%
+TOTAL                           997      5    99%
+Required test coverage of 70% reached. Total coverage: 99.50%
+======================= 521 passed, 1 skipped in 10.65s ========================
+$ flake8 app services tests
+(sin errores)
+
+# --- En local (uvicorn) ---
+$ curl -s -o media/bbb_20s_mv_local.mp4 -F "file=@media/bbb_20s.mp4" http://localhost:8000/video/motion-vectors
+HTTP 200 video/mp4 820649 B 0.278984s            (todavía con CRF 23; después, 1 445 550 B)
+$ curl -s -o media/bbb_60s_mv_local.mp4 -F "file=@media/bbb_60s_10s.mp4" ...
+HTTP 200 video/mp4 420956 B 0.136738s
+$ curl -F file=@media/no_video.txt ...
+{"detail":"El archivo no es un vídeo válido o está corrupto."} HTTP 400
+$ curl -F file=@media/vacio.mp4 ...
+{"detail":"El archivo está vacío."} HTTP 400
+$ curl -X POST http://localhost:8000/video/motion-vectors
+{"detail":[{"type":"missing","loc":["body","file"],"msg":"Field required","input":null}]} HTTP 422
+$ ffprobe -show_entries stream=codec_type,codec_name,profile,width,height,nb_frames media/bbb_20s_mv_local.mp4
+stream|codec_name=h264|profile=High|codec_type=video|width=320|height=180|nb_frames=480
+(uvicorn parado al acabar)
+
+# --- En Docker (docker compose up --build -d) ---
+$ curl -s -o media/bbb_20s_mv_docker.mp4 -F "file=@media/bbb_20s.mp4" ...
+HTTP 200 video/mp4 1445542 B 2.671936s
+$ curl -s -o media/bbb_60s_mv_docker.mp4 -F "file=@media/bbb_60s_10s.mp4" ...
+HTTP 200 video/mp4 667436 B 1.905036s
+no_video.txt -> 400, vacio.mp4 -> 400 (los mismos mensajes)
+$ curl -F "file=@media/bbb.mp4" ...              # BBB entero, 10 min
+{"detail":"El worker de ffmpeg no responde (timeout). ¿Está arrancado el contenedor de ffmpeg?"} HTTP 500 30.403493s
+$ docker compose logs ffmpeg | tail
+ffmpeg-1  | 2026-12-21T18:11:48Z [worker] 7366e47c... empieza ffmpeg (19 argumentos)
+ffmpeg-1  | 2026-12-21T18:11:50Z [worker] 7366e47c... termina código=0
+ffmpeg-1  | 2026-12-21T18:11:51Z [worker] 2a44c784... empieza ffmpeg (19 argumentos)
+ffmpeg-1  | 2026-12-21T18:11:52Z [worker] 2a44c784... termina código=0
+ffmpeg-1  | 2026-12-21T18:11:53Z [worker] 52643a50... termina código=183
+(19 argumentos = el comando de codecview; 11 = check_video; 183 = no_video.txt)
+$ ffprobe ... media/bbb_20s_mv_docker.mp4 media/bbb_60s_mv_docker.mp4
+stream|codec_name=h264|profile=High|codec_type=video|width=320|height=180|nb_frames=480
+stream|codec_name=h264|profile=High|codec_type=video|width=320|height=180|nb_frames=240
+
+$ docker compose run --rm api pytest tests/test_api_video_motion.py tests/test_video_motion.py --no-cov -q
+1 failed, 13 passed, 4 skipped               # justo después del BBB entero: el worker seguía
+                                             # con ese trabajo (1 a la vez) y el test esperó > 30 s
+14 passed, 4 skipped in 8.40s                # repetido cuando el worker quedó libre
+$ docker compose run --rm api pytest -q
+Required test coverage of 70% reached. Total coverage: 99.50%
+475 passed, 47 skipped in 57.05s
+$ docker compose down
+
+# --- Fotogramas mirados (salida de Docker) ---
+screenshots/s2/ex7_mv_bunny.png      flechas verticales en el conejo, puntos en las flores quietas
+screenshots/s2/ex7_mv_pan.png        flechas largas en el cielo liso (vectores del encoder)
+screenshots/s2/ex7_mv_synthetic.png  cuadrado -> flechas a la derecha; fondo -> puntos
+screenshots/s2/ex7_mv_ghost_crf.png  CRF 23 / CRF 18 / sin recodificar en un fotograma I
+```
