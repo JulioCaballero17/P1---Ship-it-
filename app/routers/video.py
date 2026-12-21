@@ -1,5 +1,6 @@
 """Router de vídeo (S2 – MPEG-4 Lab): ``POST /video/resize`` (ex2),
-``POST /video/chroma`` (ex3) y ``POST /video/info`` (ex4).
+``POST /video/chroma`` (ex3), ``POST /video/info`` (ex4) y
+``POST /video/bbb-container`` (ex5).
 
 Aquí irán todos los endpoints de vídeo del S2. Igual que ``image.py``, el
 router no monta comandos de ffmpeg (eso es ``services/video_resize.py`` y
@@ -17,14 +18,20 @@ que dice ffprobe (``services/video_info.py``). No usa ``check_video``: si
 ffprobe no puede leer el archivo ya es un 400, y así es UNA sola llamada
 al worker.
 
-Límites (punto abierto de ``CLAUDE.md``, decidido en el ex2: NO se
-cambian). Se mantienen los de las imágenes de la P1:
+``/video/bbb-container`` (ex5) devuelve un MP4 con 4 pistas (vídeo copiado
++ AAC mono + MP3 estéreo + AC3) de 20 s (``services/video_container.py``).
+Tampoco usa ``check_video``: el service ya mira con ffprobe que haya vídeo
+y audio y que ``start`` caiga dentro del vídeo.
 
-- **20 MB por petición** (``MAX_UPLOAD_BYTES``, middleware ``LimiteCuerpo``
-  de ``app/limites.py``): un vídeo más grande recibe 413 antes de llegar
-  aquí. Big Buck Bunny entero (``media/bbb.mp4``, ~62 MB) NO cabe; para
-  probar se usa un recorte de 20 s (``media/bbb_20s.mp4``, ~2 MB), que es
-  también el vídeo con el que trabaja el resto del S2.
+Límites (punto abierto de ``CLAUDE.md``; en el ex2 se mantuvieron los de
+las imágenes y en el ex5 se añadió uno propio para el tamaño):
+
+- **100 MB por petición** en ``/video/*`` (``MAX_VIDEO_UPLOAD_BYTES``,
+  desde el ex5; el resto de la API sigue con 20 MB): middleware
+  ``LimiteCuerpo`` de ``app/limites.py``, 413 antes de llegar aquí. Así
+  cabe Big Buck Bunny entero (``media/bbb.mp4``, ~62 MB), que es la
+  entrada del ex5. Hasta el ex4 el límite era 20 MB y se probaba con un
+  recorte de 20 s (``media/bbb_20s.mp4``, ~2 MB).
 - **30 s de espera al worker** (``FFMPEG_TIMEOUT``) por cada ejecución de
   ffmpeg. Por eso la salida es como mucho 960x540 (ver ``ANCHO_MAX`` y
   ``ALTO_MAX``): es lo más grande que, con el recorte de 20 s, se codifica
@@ -66,6 +73,9 @@ from app.schemas import ChromaMode, VideoInfoOut
 from services.ffmpeg_runner import (FFmpegError, FFmpegTimeoutError,
                                     ffmpeg_work_dir)
 from services.video_chroma import change_video_chroma
+from services.video_container import (InicioFueraDelVideoError,
+                                      SinPistaDeAudioError,
+                                      VideoIlegibleError, make_bbb_container)
 from services.video_info import SinPistaDeVideoError, get_video_info
 from services.video_resize import check_video, resize_video
 
@@ -89,6 +99,15 @@ RESPUESTA_MP4_CROMA = {
         "content": {"video/mp4": {}},
         "description": "El vídeo con el croma pedido, en MP4 (H.264 "
                        "yuv444p / yuv422p / yuv420p + AAC).",
+    },
+}
+
+RESPUESTA_MP4_CONTENEDOR = {
+    200: {
+        "content": {"video/mp4": {}},
+        "description": "MP4 de 20 s con 4 pistas: el vídeo original "
+                       "copiado (sin recodificar) + audio AAC mono + MP3 "
+                       "estéreo 96 kb/s + AC3 estéreo 192 kb/s.",
     },
 }
 
@@ -307,3 +326,80 @@ def info_video_endpoint(
                 status_code=400,
                 detail="El archivo no tiene ninguna pista de vídeo.",
             )
+
+
+@router.post("/bbb-container", response_class=Response,
+             responses=RESPUESTA_MP4_CONTENEDOR)
+def bbb_container_endpoint(
+    file: Annotated[UploadFile, File(description="Vídeo con audio (p. ej. "
+                                                 "Big Buck Bunny completo, "
+                                                 "como mucho 100 MB).")],
+    start: Annotated[float, Form(ge=0, description="Segundo donde empieza "
+                                                   "el recorte de 20 s.")] = 0,
+) -> Response:
+    """Recorta el vídeo a 20 s y lo empaqueta en un MP4 con 4 pistas.
+
+    1. Vídeo: el original **sin recodificar** (``-c:v copy``). El corte
+       empieza en el fotograma clave anterior a ``start``.
+    2. Audio AAC **mono** (64 kb/s).
+    3. Audio MP3 **estéreo** (96 kb/s, menos que el AAC original).
+    4. Audio AC3 (Dolby Digital) estéreo (192 kb/s).
+
+    Las tres pistas de audio salen del mismo audio original (el primero) y
+    llevan título e idioma; la AAC es la de por defecto. Todo en un solo
+    comando de ffmpeg (``services/video_container.py``).
+
+    Args:
+        file: Vídeo subido (como mucho 100 MB).
+        start: Segundo de inicio (>= 0; por defecto 0). Si quedan menos
+            de 20 s, el MP4 sale más corto.
+
+    Returns:
+        Response: El MP4 (``video/mp4``).
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío, no es un vídeo, no
+            tiene audio o ``start`` está fuera del vídeo; 500 si ffmpeg
+            falla, no está instalado o el worker no responde.
+    """
+    datos = file.file.read()
+    if not datos:
+        raise HTTPException(status_code=400, detail="El archivo está vacío.")
+
+    with ffmpeg_work_dir() as carpeta:
+        # Nombres fijos, nunca el del cliente.
+        entrada = carpeta / "entrada"
+        salida = carpeta / "salida.mp4"
+        entrada.write_bytes(datos)
+        try:
+            make_bbb_container(entrada, salida, start)
+        except VideoIlegibleError:
+            # ffprobe no puede leer el archivo -> culpa del archivo.
+            raise HTTPException(
+                status_code=400,
+                detail="El archivo no es un vídeo válido o está corrupto.",
+            )
+        except SinPistaDeVideoError:
+            raise HTTPException(
+                status_code=400,
+                detail="El archivo no tiene ninguna pista de vídeo.",
+            )
+        except SinPistaDeAudioError:
+            raise HTTPException(
+                status_code=400,
+                detail="El vídeo no tiene audio: no hay nada que exportar "
+                       "a AAC, MP3 y AC3.",
+            )
+        except InicioFueraDelVideoError as error:
+            raise HTTPException(
+                status_code=400,
+                detail=f"start está fuera del vídeo: {error}.",
+            )
+        except (FFmpegError, FileNotFoundError) as error:
+            # Worker parado, ffmpeg sin instalar o ffmpeg falla al crear
+            # el MP4 (el archivo sí era un vídeo) -> 500.
+            raise _error_500(error, "crear el contenedor MP4")
+
+        # Leer DENTRO del "with": al salir, la carpeta se borra.
+        mp4 = salida.read_bytes()
+    return Response(content=mp4, media_type="video/mp4")
