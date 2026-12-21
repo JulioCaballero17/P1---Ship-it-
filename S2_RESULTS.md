@@ -611,8 +611,9 @@ Versiones: **ffmpeg 9.1** en el Mac y **ffmpeg 8.1.4** en el contenedor
    ```
 
    Era la forma antigua de pintar el tipo de macroblock (y `vis_qp`, `mv`
-   dentro de `-debug`). FFmpeg la quitó (4.x) al mover la visualización
-   al filtro `codecview`. La IA (yo) se la sabía de tutoriales viejos.
+   dentro de `-debug`). FFmpeg la quitó del decoder (hace años; no he
+   comprobado en qué versión exacta) y la visualización quedó en el
+   filtro `codecview`. La IA (yo) se la sabía de tutoriales viejos.
 2. **Quitando el `-debug`, salen vectores pero ningún bloque**:
    `codecview=mv=pf+bf+bb` solo pinta flechas. Para los macroblocks hay que
    pedirle `block=1` **y** que el decoder exporte los parámetros de cada
