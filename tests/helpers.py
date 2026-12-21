@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 
 from services.ffmpeg_runner import FFmpegError, ffmpeg_work_dir, run_ffmpeg
+from services.video_histogram import ALTO_ESCALA, ALTO_GRAFICA, ANCHO_VIDEO
 
 
 def imagen_a_bytes(img: Image.Image, formato: str = "PNG") -> bytes:
@@ -235,3 +236,73 @@ def fotograma_gris(mp4: bytes, numero: int) -> np.ndarray:
                    context="al sacar un fotograma en gris")
         datos = np.frombuffer(crudo.read_bytes(), dtype=np.uint8)
     return datos.reshape(alto, ancho)
+
+
+# --- S2, ex8: vídeo de un solo color e histograma -------------------------
+
+def generar_video_de_color(color: str = "red", ancho: int = 64,
+                           alto: int = 48, codec: str = "libx264",
+                           pix_fmt: str = "yuv420p",
+                           extension: str = "mp4") -> bytes:
+    """Genera un vídeo de 1 s de un solo color (fuente ``color``), con el
+    códec y el formato de píxel pedidos. Un color plano da un histograma
+    con UN pico por componente, fácil de comprobar.
+
+    Para un vídeo en RGB: ``codec="ffv1", pix_fmt="gbrp",
+    extension="mkv"`` (FFV1 sin pérdidas, planos G, B, R).
+
+    Args:
+        color: Nombre o ``#RRGGBB`` de ffmpeg.
+        ancho: Ancho en píxeles.
+        alto: Alto en píxeles.
+        codec: Encoder de vídeo.
+        pix_fmt: Formato de píxel.
+        extension: Extensión de la salida (elige el contenedor).
+
+    Returns:
+        Los bytes del vídeo.
+    """
+    with ffmpeg_work_dir() as carpeta:
+        salida = carpeta / f"color.{extension}"
+        run_ffmpeg(["-y", "-f", "lavfi", "-i",
+                    f"color=c={color}:size={ancho}x{alto}:rate=10:"
+                    "duration=1",
+                    "-c:v", codec, "-pix_fmt", pix_fmt, str(salida)],
+                   context="al generar el vídeo de test de un color")
+        return salida.read_bytes()
+
+
+# Rojo puro en YUV (BT.601, rango limitado, como convierte ffmpeg).
+# Fuente: https://en.wikipedia.org/wiki/YCbCr#ITU-R_BT.601_conversion
+ROJO_YUV = (81, 90, 240)
+
+
+def picos_yuv(mp4: bytes) -> list[int]:
+    """Columna más alta de cada una de las 3 gráficas (Y, U, V) del
+    primer fotograma: el valor (0..255) más frecuente de cada componente.
+
+    El histograma ocupa las columnas ``ANCHO_VIDEO..ANCHO_VIDEO+255``; la
+    gráfica k va de la fila ``k*(108+12)`` a ``k*(108+12)+107`` (debajo
+    está su barra de escala, que no se mira).
+
+    Args:
+        mp4: Bytes del vídeo que devuelve ``draw_yuv_histogram``.
+
+    Returns:
+        ``[pico_Y, pico_U, pico_V]``.
+    """
+    gris = fotograma_gris(mp4, 0).astype(float)
+    histograma = gris[:, ANCHO_VIDEO:ANCHO_VIDEO + 256]
+    resultado = []
+    for k in range(3):
+        inicio = k * (ALTO_GRAFICA + ALTO_ESCALA)
+        grafica = histograma[inicio:inicio + ALTO_GRAFICA]
+        resultado.append(int(grafica.mean(axis=0).argmax()))
+    return resultado
+
+
+def cerca(obtenido: list[int], esperado: tuple[int, ...],
+          margen: int = 3) -> bool:
+    """Cada valor a como mucho ``margen`` del esperado (x264 y el
+    redondeo de la conversión pueden mover el pico 1-2 valores)."""
+    return all(abs(o - e) <= margen for o, e in zip(obtenido, esperado))
