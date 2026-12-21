@@ -141,3 +141,41 @@ def bytes_por_pixel(mp4: bytes) -> float:
                     "-f", "rawvideo", str(crudo)],
                    context="al sacar un fotograma en crudo")
         return crudo.stat().st_size / (ancho * alto)
+
+
+# --- S2, ex6: vídeo con varias pistas de audio ------------------------------
+
+def generar_video_con_audios(audios: int = 2, segundos: int = 1) -> bytes:
+    """Genera un MP4 sintético con 1 pista de vídeo (H.264, 32x24) y
+    ``audios`` pistas de audio: la primera en AAC (seno de 440 Hz) y las
+    demás en AC3 (senos de 880, 1320... Hz), cada una con su idioma.
+
+    Cada audio es una entrada ``lavfi`` distinta y se mete con su propio
+    ``-map``; ``-c:a:N`` elige el códec de la pista de audio N.
+
+    Args:
+        audios: Número de pistas de audio (>= 1).
+        segundos: Duración.
+
+    Returns:
+        Los bytes del MP4.
+    """
+    idiomas = ["spa", "eng", "cat", "fra"]
+    with ffmpeg_work_dir() as carpeta:
+        salida = carpeta / "pistas.mp4"
+        args = ["-y", "-f", "lavfi", "-i",
+                f"testsrc=size=32x24:rate=10:duration={segundos}"]
+        for n in range(audios):
+            args += ["-f", "lavfi", "-i",
+                     f"sine=frequency={440 * (n + 1)}:duration={segundos}"]
+        args += ["-map", "0:v"]
+        for n in range(audios):
+            args += ["-map", f"{n + 1}:a"]
+        args += ["-c:v", "libx264", "-pix_fmt", "yuv420p"]
+        for n in range(audios):
+            args += [f"-c:a:{n}", "aac" if n == 0 else "ac3",
+                     f"-metadata:s:a:{n}",
+                     f"language={idiomas[n % len(idiomas)]}"]
+        args.append(str(salida))
+        run_ffmpeg(args, context="al generar el vídeo de test con audios")
+        return salida.read_bytes()
