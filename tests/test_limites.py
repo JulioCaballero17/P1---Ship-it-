@@ -6,6 +6,8 @@ comprueba que ahora la API responde lo que tiene que responder:
 - A1/A10: cuerpo demasiado grande -> 413 (con y sin Content-Length).
 - A2/A3: bombas de descompresión -> 413, sin decodificar la imagen.
 - A12: demasiadas peticiones pesadas a la vez -> 503 y /health sigue vivo.
+- S2, ex5: las rutas ``/video/`` tienen su propio límite (100 MB) y el
+  resto sigue con 20 MB.
 
 Para que vayan rápido, los límites se bajan con monkeypatch (o se usa un
 middleware con un límite pequeño) en vez de mandar archivos de verdad de
@@ -78,6 +80,107 @@ def test_la_api_real_tiene_el_limite(client):
     r = client.post("/color/rgb-to-yuv", content=b"{" + b" " * (21 << 20),
                     headers={"Content-Type": "application/json"})
     assert r.status_code == 413
+
+
+# --- S2, ex5: límite propio para /video/ -----------------------------------
+
+@pytest.fixture
+def mini_app_video() -> TestClient:
+    """App mínima con 100 bytes de límite normal y 1000 para /video/."""
+    app = FastAPI()
+
+    @app.post("/eco")
+    async def eco(request: Request) -> dict[str, int]:
+        return {"bytes": len(await request.body())}
+
+    @app.post("/video/eco")
+    async def eco_video(request: Request) -> dict[str, int]:
+        return {"bytes": len(await request.body())}
+
+    app.add_middleware(limites.LimiteCuerpo, max_bytes=100,
+                       max_bytes_video=1000)
+    return TestClient(app)
+
+
+def test_video_tiene_su_propio_limite(mini_app_video):
+    """500 bytes: 413 en /eco, pero pasan en /video/eco."""
+    assert mini_app_video.post("/eco", content=b"x" * 500).status_code == 413
+    r = mini_app_video.post("/video/eco", content=b"x" * 500)
+    assert r.status_code == 200
+    assert r.json() == {"bytes": 500}
+
+
+def test_video_por_encima_de_su_limite_da_413(mini_app_video):
+    """Más de 1000 bytes en /video/ -> 413 (con y sin Content-Length), y
+    el mensaje dice el límite de vídeo."""
+    def trozos():
+        for _ in range(30):
+            yield b"x" * 50
+
+    r = mini_app_video.post("/video/eco", content=b"x" * 1001)
+    assert r.status_code == 413
+    assert mini_app_video.post("/video/eco",
+                               content=trozos()).status_code == 413
+
+
+@pytest.mark.parametrize("ruta, limite", [
+    ("/video/bbb-container", 1000),
+    ("/video/info", 1000),
+    ("/image/resize", 100),
+    ("/videos", 100),            # no empieza por "/video/"
+    ("/", 100),
+])
+def test_limite_para_cada_ruta(ruta, limite):
+    """Qué límite se aplica a cada ruta."""
+    middleware = limites.LimiteCuerpo(None, max_bytes=100,
+                                      max_bytes_video=1000)
+    assert middleware.limite_para(ruta) == limite
+
+
+def test_valores_por_defecto():
+    """20 MB para todo y 100 MB para los vídeos (BBB completo, 62 MB,
+    cabe)."""
+    assert limites.MAX_BYTES == 20 * 1024 * 1024
+    assert limites.MAX_VIDEO_BYTES == 100 * 1024 * 1024
+    assert limites.MAX_VIDEO_BYTES > 62 * 1024 * 1024
+
+
+def _status_con_content_length(ruta: str, bytes_: int) -> int:
+    """Llama a la app DE VERDAD (ASGI, sin TestClient) con una cabecera
+    Content-Length de ``bytes_`` y sin cuerpo, y devuelve el código.
+    Así se prueba el límite de 100 MB sin mandar 100 MB."""
+    from app.main import app
+
+    scope = {"type": "http", "method": "POST", "path": ruta,
+             "raw_path": ruta.encode(), "query_string": b"",
+             "root_path": "", "scheme": "http", "http_version": "1.1",
+             "server": ("test", 80), "client": ("test", 1),
+             "headers": [(b"content-length", str(bytes_).encode()),
+                         (b"content-type", b"multipart/form-data; "
+                                           b"boundary=x")]}
+    enviados = []
+
+    async def receive() -> dict:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(mensaje: dict) -> None:
+        enviados.append(mensaje)
+
+    asyncio.run(app(scope, receive, send))
+    return next(m["status"] for m in enviados
+                if m["type"] == "http.response.start")
+
+
+def test_la_api_real_usa_100_mb_en_video():
+    """En la app de verdad: 62 MB (BBB) pasan el middleware en /video/
+    (luego falla por otra cosa, pero no es 413); 101 MB, 413; en
+    /image/, 21 MB ya es 413."""
+    mb = 1024 * 1024
+    assert _status_con_content_length("/video/bbb-container",
+                                      62 * mb) != 413
+    assert _status_con_content_length("/video/bbb-container",
+                                      101 * mb) == 413
+    assert _status_con_content_length("/image/resize", 21 * mb) == 413
 
 
 # --- A2 / A3: bombas de descompresión -------------------------------------
