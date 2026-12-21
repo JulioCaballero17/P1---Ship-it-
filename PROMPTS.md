@@ -3406,7 +3406,67 @@ $ docker compose down
 
 ### Prompt
 
-<!-- PROMPT_EX7 -->
+~~~~markdown
+# S2 "MPEG-4 Lab" – instrucciones comunes (léelas antes del ejercicio)
+
+Estás trabajando en el repo de Julio (P1 + S2). Lee primero `CLAUDE.md` y síguelo en todo (arquitectura, `run_ffmpeg` + `ffmpeg_work_dir`, convenciones, tests, git, registro). Fíjate también en cómo están hechos los ejercicios 1 y 2 del S2 (`app/routers/video.py`, `services/video_resize.py`, sus tests y sus secciones de `PROMPTS.md`) y sigue el mismo estilo.
+
+**Modo no interactivo.** Te ha lanzado otro agente (el orquestador) con `claude -p`: **no puedes hacer preguntas** y nadie va a contestar. Si algo no está claro, elige la opción más simple que cumpla el enunciado, sigue adelante y apunta la decisión en la sección *Decisiones* de `PROMPTS.md` (ver abajo). Si algo es imposible (por ejemplo, a FFmpeg le falta un códec), no lo escondas: hazlo lo mejor posible y explícalo.
+
+**Reglas fijas:**
+
+- Rama `Julio-Caballero`. **No hagas push, no cambies de rama, no toques `main`** ni las ramas `ex1-*`.
+- Vídeos: `media/bbb.mp4` (Big Buck Bunny completo, 320x180, 24 fps, H.264 Constrained Baseline + AAC estéreo, 62 MB, ~10 min) y `media/bbb_20s.mp4` (sus 20 primeros segundos, 2 MB). **Nunca se suben**; todo lo que generes para probar va en `media/` (está ignorada). Los tests usan vídeos sintéticos (`testsrc`, `sine`), nunca BBB.
+- Límites actuales: 20 MB por petición (`MAX_UPLOAD_BYTES`), 30 s de espera al worker (`FFMPEG_TIMEOUT`), worker con 1 CPU. No los cambies salvo que el ejercicio lo diga.
+- No adelantes otros ejercicios ni toques la P1 salvo lo que pida el ejercicio.
+- Commits pequeños con el formato de `CLAUDE.md`, añadiendo los archivos por su nombre (nunca `git add -A`, nunca `.coverage`).
+
+**Verificación obligatoria** (pon los comandos y su output real en *Cómo lo he verificado*):
+
+1. `python -m pytest -v` (resumen) y `flake8 app services tests`.
+2. En local: `uvicorn app.main:app --port 8000` en segundo plano, `curl` reales con `media/bbb_20s.mp4` (o lo que pida el ejercicio) y al menos un caso de error. **Para uvicorn al acabar** (Docker usa el mismo puerto).
+3. En Docker (Docker Desktop está abierto): `docker compose up --build -d`, los mismos `curl`, `docker compose logs ffmpeg | tail` para ver que lo ha hecho el worker, y `docker compose down`.
+4. Si el resultado es un vídeo o una imagen, **míralo tú**: extrae uno o varios fotogramas a PNG con ffmpeg (en `media/`) y ábrelos con la herramienta Read para comprobar que se ve lo que tiene que verse.
+
+**Documentación:**
+
+- `S2_RESULTS.md` (en la raíz; créalo si no existe, con un título `# S2 – MPEG-4 Lab: resultados`): añade una sección `## Ejercicio N – <nombre>` con lo que pide el *Deliver* del enunciado (tablas, JSON de ejemplo, salidas de ffprobe, rutas de capturas…).
+- Capturas o fotogramas que sirvan de prueba: `screenshots/s2/exN_<nombre>.png` (PNG pequeños, sí se suben).
+- `PROMPTS.md`: al final, `## Ejercicio N – <nombre>` con estas subsecciones, en este orden:
+  - `### Prompt` → escribe **solo** la línea `<!-- PROMPT_EXN -->` (con el número del ejercicio). El orquestador la sustituye por el prompt literal.
+  - `### Log del agente` → enlace a `agent_logs/exN_<nombre>.md` (lo genera el orquestador; usa el nombre que te indica el ejercicio).
+  - `### Qué hizo la IA` → resumen corto tuyo.
+  - `### Decisiones` → las que has tomado tú sin poder preguntar, con el porqué.
+  - `### Qué tuve que arreglar a mano` → **vacío** (lo escribe Julio).
+  - `### Cómo lo he verificado` → comandos con su output real.
+
+**Al terminar**, tu último mensaje tiene que tener: (1) resumen de lo hecho y de los commits, (2) problemas o dudas que quedan, y (3) **EXPLÍCAMELO TODO**: explicación como profe de los conceptos del ejercicio (qué es, cada argumento de FFmpeg, por qué), enlazada con la teoría de codificación de vídeo, y 2-3 preguntas que le podría hacer el profe a Julio, con respuesta. Julio la estudiará desde el log.
+
+---
+# Ejercicio 7 – Macroblocks y motion vectors
+
+> **Macroblocks & motion vectors.** Create an endpoint that outputs a video showing the macroblocks and the motion vectors. Warning: the AI will probably get this one wrong. Verify everything.
+> Deliver: the video + the first command the AI gave you and what was wrong
+
+## Paso 0 (antes de nada): tu primer comando
+
+**Antes de buscar nada, de mirar `ffmpeg -h` o de ejecutar nada**, escribe en `S2_RESULTS.md`, sección `## Ejercicio 7 – Macroblocks y motion vectors`, subsección `### Primer comando de la IA`, el comando de ffmpeg que propondrías de primeras para sacar un vídeo de BBB con macroblocks y vectores de movimiento, **tal cual se te ocurre, sin probarlo**. Haz commit de eso solo (`docs: record first ex7 ffmpeg command before testing`). Es parte de lo que se entrega: no lo corrijas después; los fallos se explican en otra subsección.
+
+## Después: probar y arreglar
+
+1. Prueba ese primer comando en local con `media/bbb_20s.mp4` y anota exactamente qué pasa (error, opción que no existe en este ffmpeg, se ven vectores pero no bloques…). Mira `ffmpeg -version` en local y en el contenedor de Alpine: pueden ser versiones distintas.
+2. Busca la forma correcta con la ayuda de **este** ffmpeg (`ffmpeg -h filter=codecview`, `ffmpeg -h decoder=h264`, `-flags2 +export_mvs`, `-export_side_data`…). Ten en cuenta que BBB es **H.264 Constrained Baseline: no tiene fotogramas B**, así que solo habrá vectores hacia delante (P). Para los macroblocks, mira si `codecview` puede dibujar la partición de bloques o el QP por bloque; si no, una rejilla de 16x16 (`drawgrid`) es aceptable **solo si explicas que es la rejilla fija de macroblocks y no la partición real**.
+3. **Verifica de verdad**: extrae varios fotogramas a PNG (uno de los primeros segundos y otros con movimiento, p. ej. hacia el final del recorte) y míralos con Read. Comprueba que hay flechas de movimiento donde algo se mueve y nada en el fondo quieto, y que se ven los bloques. Si usas un recorte con más movimiento (p. ej. `-ss 60 -t 10` de `media/bbb.mp4`), guárdalo en `media/`.
+4. `S2_RESULTS.md`: subsecciones `### Qué estaba mal`, `### Comando final` (cada argumento explicado) y `### Resultado` (enlaces a 2-3 fotogramas `screenshots/s2/ex7_mv_*.png` y la ruta del vídeo generado en `media/`, que no se sube).
+
+## El endpoint
+
+- `POST /video/motion-vectors` en `app/routers/video.py`, service `services/video_motion.py`. Entrada: el vídeo; salida: MP4 (H.264) con macroblocks y vectores dibujados (sin audio está bien). Errores como en los demás.
+- Que funcione también en Docker (si el ffmpeg de Alpine no soporta algo que sí soporta el local, dilo y busca algo que funcione en los dos).
+- Tests (que el comando lleva las opciones correctas y, con un vídeo sintético con movimiento, que la salida es un vídeo válido).
+
+Log: `agent_logs/ex7_motion_vectors.md`.
+~~~~
 
 ### Log del agente
 
@@ -3472,6 +3532,27 @@ $ docker compose down
   (los que más píxeles cambian con `codecview=mv=pf`), no a ojo: los
   primeros que elegí (2 s y 18 s) resultaron ser fotogramas I, sin
   vectores.
+
+### Revisión del orquestador
+
+He revisado el trabajo del agente trabajador sin fiarme de su resumen:
+
+- **Primer comando antes de probar**: he recorrido las llamadas a herramientas del log. El trabajador escribió y commiteó *Primer comando de la IA* (`8eb9644 docs: record first ex7 ffmpeg command before testing`) en su segunda acción; antes solo había hecho `tail` de `S2_RESULTS.md`, sin ejecutar ffmpeg ni mirar su ayuda. He comparado esa subsección en `8eb9644` y en `HEAD` y es **idéntica**: no se ha modificado después.
+- **Commits**: 9 commits pequeños: primer comando, service, endpoint, un `fix:` (CRF 18 contra los "puntos fantasma"), README, el límite de duración medido, resultados con capturas, un ajuste de texto y `PROMPTS.md`.
+- **Git**: limpio salvo `.coverage`; ningún vídeo ni audio en git.
+- **Tests y estilo**: `python -m pytest -q` → `521 passed, 1 skipped`; `flake8 app services tests` sin errores.
+- **Docker con BBB**: `curl -F file=@media/bbb_20s.mp4 localhost:8000/video/motion-vectors` → `200`, 1 445 542 B en 3,0 s; `ffprobe`: `h264, 320x180, yuv420p, 480` fotogramas. Un archivo de texto → `400`. Después, `docker compose down`.
+- **Prueba visual**: he extraído yo los fotogramas de t = 3 s y t = 17 s de la salida de Docker. Se ve la rejilla de macroblocks de 16x16 (20x12 bloques en 320x180), pero casi no hay flechas, porque son escenas casi quietas (nubes y pájaro parado). He mirado también las capturas del trabajador: en `ex7_mv_pan.png` hay flechas largas en el paneo del cielo, y en `ex7_mv_bunny.png` flechas sobre el conejo que se mueve y ninguna en las flores quietas. Cuadra con lo que tiene que salir.
+- **Documentación**: `S2_RESULTS.md` tiene *Primer comando de la IA*, *Qué estaba mal*, *Comando final* (con cada argumento explicado) y *Resultado*; `PROMPTS.md` tiene las subsecciones en orden, con *Qué tuve que arreglar a mano* vacío.
+
+**Qué le he devuelto:** nada; no ha hecho falta ninguna ronda de corrección.
+
+**Pendiente o dudoso (para Julio):**
+
+- Los bloques son la **rejilla fija de 16x16** que dibuja `codecview=block=1` con `-export_side_data +venc_params`, no la partición interna (16x8, 8x8…). El trabajador lo explica.
+- Con BBB completo (10 min), `/video/motion-vectors` da 500 por el timeout de 30 s. No se ha cambiado el límite (el enunciado no lo pide). Además, el worker sigue con el trabajo abandonado y la siguiente petición puede esperar de más. Esto ya pasaba antes de este ejercicio.
+- En el paneo salen flechas en el cielo liso: son vectores que elige el encoder, no un objeto en movimiento.
+- El trabajador no ha comprobado la versión exacta en la que ffmpeg quitó `-debug vis_mb_type`.
 
 ### Qué tuve que arreglar a mano
 
