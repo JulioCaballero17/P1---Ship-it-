@@ -8,6 +8,7 @@ endpoints:
 - ``/image/...`` -> ``app/routers/image.py``
 - ``/jpeg/...``  -> ``app/routers/jpeg.py``
 - ``/battle``    -> ``app/routers/battle.py`` (ejercicio 6)
+- ``/video/...`` -> ``app/routers/video.py`` (S2)
 
 Para arrancarla en local (desde la raíz del repo)::
 
@@ -25,7 +26,7 @@ Fuentes:
 from fastapi import FastAPI
 
 from app.limites import LimiteCuerpo
-from app.routers import battle, color, image, jpeg
+from app.routers import battle, color, image, jpeg, video
 
 # Instancia principal de la aplicación. uvicorn busca esta variable
 # cuando le decimos "app.main:app" (paquete app -> módulo main -> variable
@@ -80,3 +81,4 @@ app.include_router(color.router)
 app.include_router(image.router)
 app.include_router(jpeg.router)
 app.include_router(battle.router)
+app.include_router(video.router)
