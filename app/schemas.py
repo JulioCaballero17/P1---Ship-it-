@@ -338,3 +338,68 @@ class VideoTracksOut(BaseModel):
                                     examples=[{"video": 1, "audio": 3}])
     tracks: list[TrackOut] = Field(description="Las pistas, en el orden "
                                                "del contenedor.")
+
+
+# --- POST /video/gop (S2, ex9) -----------------------------------------------
+
+class GopFrameOut(BaseModel):
+    """Un fotograma, en orden de presentación."""
+
+    n: int = Field(description="Posición del fotograma (0 = el primero).",
+                   examples=[0])
+    type: str = Field(description="Tipo de fotograma según el decoder: I, "
+                                  "P o B (\"?\" si no lo sabe).",
+                      examples=["I"])
+    size: int = Field(description="Bytes del fotograma comprimido "
+                                  "(pkt_size).",
+                      examples=[15829])
+    key_frame: bool = Field(description="Si se puede empezar a "
+                                        "decodificar en él.",
+                            examples=[True])
+    time: float | None = Field(description="Instante en que se muestra, "
+                                           "en segundos.",
+                               examples=[0.0])
+
+
+class GopTypeOut(BaseModel):
+    """Cuántos fotogramas hay de un tipo y cuánto ocupan."""
+
+    count: int = Field(description="Número de fotogramas de este tipo.",
+                       examples=[40])
+    avg_size: float | None = Field(description="Tamaño medio en bytes; "
+                                               "null si no hay ninguno.",
+                                   examples=[15829.0])
+    total_size: int = Field(description="Suma de sus tamaños, en bytes.",
+                            examples=[633162])
+
+
+class GopSummaryOut(BaseModel):
+    """Resumen del GOP."""
+
+    total_frames: int = Field(description="Número de fotogramas.",
+                              examples=[480])
+    total_size: int = Field(description="Bytes de todos los fotogramas "
+                                        "(solo el vídeo, sin audio ni "
+                                        "contenedor).",
+                            examples=[1640359])
+    by_type: dict[str, GopTypeOut] = Field(
+        description="Resumen de los I, P y B (siempre las tres claves).")
+    i_positions: list[int] = Field(description="Posiciones de los "
+                                               "fotogramas I.",
+                                   examples=[[0, 12, 24]])
+    gop_lengths: list[int] = Field(description="Longitud de cada GOP: de "
+                                               "un I al siguiente (el "
+                                               "último, hasta el final).",
+                                   examples=[[12, 12, 12]])
+
+
+class VideoGopOut(BaseModel):
+    """Respuesta de ``POST /video/gop``: tipo y tamaño de cada
+    fotograma."""
+
+    sequence: str = Field(description="Tipo de cada fotograma, uno por "
+                                      "carácter, en orden de "
+                                      "presentación.",
+                          examples=["IPPPPPPPPPPPIPPP"])
+    frames: list[GopFrameOut] = Field(description="Los fotogramas.")
+    summary: GopSummaryOut = Field(description="Resumen por tipo y GOPs.")

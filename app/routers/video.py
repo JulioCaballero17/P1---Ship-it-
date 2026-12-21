@@ -1,7 +1,8 @@
 """Router de vídeo (S2 – MPEG-4 Lab): ``POST /video/resize`` (ex2),
 ``POST /video/chroma`` (ex3), ``POST /video/info`` (ex4),
 ``POST /video/bbb-container`` (ex5), ``POST /video/tracks`` (ex6),
-``POST /video/motion-vectors`` (ex7) y ``POST /video/histogram`` (ex8).
+``POST /video/motion-vectors`` (ex7), ``POST /video/histogram`` (ex8),
+``POST /video/gop`` y ``POST /video/gop-encode`` (ex9).
 
 Aquí irán todos los endpoints de vídeo del S2. Igual que ``image.py``, el
 router no monta comandos de ffmpeg (eso es ``services/video_resize.py`` y
@@ -37,6 +38,13 @@ macroblocks y los vectores de movimiento del original dibujados encima
 ``/video/histogram`` (ex8) devuelve un MP4 (H.264, sin audio, 896x360) con
 el vídeo a la izquierda y su histograma Y, U, V a la derecha
 (``services/video_histogram.py``). También usa ``_procesar_video``.
+
+``/video/gop`` (ex9) devuelve un JSON (``VideoGopOut``) con el tipo
+(I / P / B) y el tamaño de cada fotograma, y un resumen por tipo y por
+GOP (``services/video_gop.py``). Usa ``_analizar_con_ffprobe``.
+``/video/gop-encode`` (ex9) recodifica con libx264 con el ``g`` (GOP
+máximo) y ``bf`` (B seguidos) pedidos y devuelve el MP4; usa
+``_procesar_video``.
 
 Límites (punto abierto de ``CLAUDE.md``; en el ex2 se mantuvieron los de
 las imágenes y en el ex5 se añadió uno propio para el tamaño):
@@ -84,13 +92,15 @@ from fastapi import (APIRouter, Depends, File, Form, HTTPException,
 from fastapi.responses import Response
 
 from app.limites import limitar_concurrencia
-from app.schemas import ChromaMode, VideoInfoOut, VideoTracksOut
+from app.schemas import (ChromaMode, VideoGopOut, VideoInfoOut,
+                         VideoTracksOut)
 from services.ffmpeg_runner import (FFmpegError, FFmpegTimeoutError,
                                     ffmpeg_work_dir)
 from services.video_chroma import change_video_chroma
 from services.video_container import (InicioFueraDelVideoError,
                                       SinPistaDeAudioError,
                                       VideoIlegibleError, make_bbb_container)
+from services.video_gop import SinFotogramasError, analyze_gop, encode_gop
 from services.video_histogram import draw_yuv_histogram
 from services.video_info import SinPistaDeVideoError, get_video_info
 from services.video_motion import draw_motion_vectors
@@ -147,6 +157,14 @@ RESPUESTA_MP4_HISTOGRAMA = {
     },
 }
 
+RESPUESTA_MP4_GOP = {
+    200: {
+        "content": {"video/mp4": {}},
+        "description": "El vídeo recodificado en MP4 (H.264 con el GOP "
+                       "pedido + AAC si tiene audio).",
+    },
+}
+
 # Límites de ancho y alto. Mínimo 16: menos no tiene sentido para ver un
 # vídeo. Máximo 960x540 (qHD, 16:9 como Big Buck Bunny), por los 30 s de
 # espera al worker. Medido en el ex2 con docker compose (worker con 1 CPU)
@@ -154,6 +172,12 @@ RESPUESTA_MP4_HISTOGRAMA = {
 # 1280x720 -> 26,7 s (demasiado justo); 1920x1080 -> 59 s (daba 500).
 ANCHO_MIN, ANCHO_MAX = 16, 960
 ALTO_MIN, ALTO_MAX = 16, 540
+
+# Ex9: rangos de -g y -bf. g = 1 es todo I; 600 son 25 s a 24 fps (más
+# largo que el recorte de 20 s de BBB: un solo GOP). bf hasta 16, el
+# máximo que admite libx264 (X264_BFRAME_MAX).
+GOP_MIN, GOP_MAX = 1, 600
+BF_MIN, BF_MAX = 0, 16
 
 
 def _error_500(error: Exception, accion: str) -> HTTPException:
@@ -239,7 +263,8 @@ def _analizar_con_ffprobe(file: UploadFile,
                           analizar: Callable[[Path], dict],
                           accion: str) -> dict:
     """Flujo común de los endpoints que solo LEEN el archivo con ffprobe
-    y devuelven un JSON (``/video/info`` y ``/video/tracks``).
+    y devuelven un JSON (``/video/info``, ``/video/tracks`` y
+    ``/video/gop``).
 
     No usa ``check_video``: si ffprobe no puede leer el archivo ya es un
     400, y así es UNA sola llamada al worker.
@@ -255,9 +280,10 @@ def _analizar_con_ffprobe(file: UploadFile,
 
     Raises:
         HTTPException: 400 si el archivo está vacío, ffprobe no lo puede
-            leer, no tiene pista de vídeo (``/video/info``) o no tiene
-            ninguna pista (``/video/tracks``); 500 si ffprobe no está
-            instalado o el worker no responde.
+            leer, no tiene pista de vídeo (``/video/info``), no tiene
+            ninguna pista (``/video/tracks``) o no tiene fotogramas de
+            vídeo (``/video/gop``); 500 si ffprobe no está instalado o el
+            worker no responde.
     """
     datos = file.file.read()
     if not datos:
@@ -289,6 +315,11 @@ def _analizar_con_ffprobe(file: UploadFile,
             raise HTTPException(
                 status_code=400,
                 detail="El archivo no tiene ninguna pista.",
+            )
+        except SinFotogramasError:
+            raise HTTPException(
+                status_code=400,
+                detail="El archivo no tiene fotogramas de vídeo.",
             )
 
 
@@ -567,3 +598,71 @@ def histogram_endpoint(
     """
     return _procesar_video(file, draw_yuv_histogram,
                            "dibujar el histograma YUV")
+
+
+@router.post("/gop", response_model=VideoGopOut)
+def gop_endpoint(
+    file: Annotated[UploadFile, File(description="Vídeo a analizar (MP4, "
+                                                 "MKV, MOV...).")],
+) -> dict:
+    """Tipo (I / P / B) y tamaño de cada fotograma, y resumen del GOP.
+
+    Devuelve ``sequence`` (un carácter por fotograma, en orden de
+    presentación, p. ej. ``"IBBPBBP..."``), ``frames`` (``n``, ``type``,
+    ``size`` en bytes, ``key_frame``, ``time`` en segundos) y ``summary``
+    (número, tamaño medio y total de I, P y B; posiciones de los I y
+    longitud de cada GOP). Ver ``services/video_gop.py``.
+
+    Args:
+        file: Vídeo subido (como mucho 100 MB).
+
+    Returns:
+        dict: Los datos, con la forma de ``VideoGopOut``.
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío, ffprobe no lo puede
+            leer o no tiene fotogramas de vídeo; 500 si ffprobe no está
+            instalado o el worker no responde.
+    """
+    return _analizar_con_ffprobe(file, analyze_gop,
+                                 "leer los fotogramas del vídeo")
+
+
+@router.post("/gop-encode", response_class=Response,
+             responses=RESPUESTA_MP4_GOP)
+def gop_encode_endpoint(
+    file: Annotated[UploadFile, File(description="Vídeo a recodificar "
+                                                 "(MP4, MKV, MOV...).")],
+    g: Annotated[int, Form(ge=GOP_MIN, le=GOP_MAX,
+                           description="Tamaño máximo del GOP en "
+                                       "fotogramas: un I cada g "
+                                       "(1..600).")],
+    bf: Annotated[int, Form(ge=BF_MIN, le=BF_MAX,
+                            description="Máximo de fotogramas B "
+                                        "seguidos (0..16; 0 = sin B).")],
+) -> Response:
+    """Recodifica el vídeo con libx264 con GOP ``g`` y hasta ``bf``
+    fotogramas B seguidos, y lo devuelve en MP4 (y, si tiene audio, AAC).
+
+    Lleva ``-sc_threshold 0``: libx264 no mete I extra en los cambios de
+    escena, así que los I salen solo cada ``g`` fotogramas. ``bf`` es un
+    máximo: libx264 decide cuántos B pone en cada sitio.
+
+    Args:
+        file: Vídeo subido (como mucho 100 MB, pero tiene que
+            recodificarse en menos de 30 s).
+        g: GOP máximo, 1..600 (si no, 422).
+        bf: B seguidos, 0..16 (si no, 422).
+
+    Returns:
+        Response: El MP4 (``video/mp4``).
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
+            si ffmpeg falla, no está instalado o el worker no responde.
+    """
+    return _procesar_video(
+        file,
+        lambda entrada, salida: encode_gop(entrada, salida, g, bf),
+        "recodificar el vídeo con otro GOP",
+    )
