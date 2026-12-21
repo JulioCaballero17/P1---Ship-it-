@@ -537,6 +537,28 @@ Añade al final de `PROMPTS.md` una sección nueva con la misma estructura que l
 ### Qué hizo la IA
 (resumen corto: estructura final, qué se movió a s1/, bugs arreglados, cambios en Dockerfile y requirements, y que los tests del S1 se han RECREADO a partir de AI_REVIEW.md porque la carpeta tests/ nunca se subió)
 
+### Revisión del orquestador
+
+He revisado el trabajo del agente trabajador sin fiarme de su resumen:
+
+- **Commits** (`git log 0af06f9..HEAD`): 6 commits pequeños en `Julio-Caballero` con el formato de `CLAUDE.md` (`feat(services)`, `feat(api)`, `test`, `docs` ×3). Correcto.
+- **Git**: `git status` limpio salvo `.coverage`; `git ls-files | grep -iE '\.(mp4|...|yuv)$'` solo da los cuatro `.yuv` de `s1/`. No se ha subido ningún vídeo.
+- **Tests y estilo**: `python -m pytest -q` → `391 passed, 1 skipped`, cobertura 99,34 %; `flake8 app services tests` sin errores.
+- **Docker con BBB**: `docker compose up --build -d` y `curl -F file=@media/bbb_20s.mp4 -F mode=...  localhost:8000/video/chroma`:
+  - `4:4:4` → `200`, 761 439 B, `ffprobe`: `h264, High 4:4:4 Predictive, 320x180, yuv444p`.
+  - `4:2:0` → `200`, 773 134 B, `ffprobe`: `h264, High, 320x180, yuv420p`.
+  - `docker compose logs ffmpeg` muestra los trabajos del worker con `código=0`. Después, `docker compose down`.
+- **Prueba visual**: he extraído el fotograma de t = 12 s de la salida 4:4:4 y lo he mirado: se ve BBB normal, con colores correctos.
+- **Documentación**: `S2_RESULTS.md` tiene la sección del Ejercicio 3 (tamaños, ffprobe, crudos, tabla, comentario, capturas). `PROMPTS.md` tiene las subsecciones en el orden pedido, con *Qué tuve que arreglar a mano* vacío.
+
+**Qué le he devuelto:** nada; no ha hecho falta ninguna ronda de corrección.
+
+**Pendiente o dudoso (para Julio):**
+
+- El 4:4:4 sale **más pequeño** que el 4:2:0 en H.264. El trabajador lo explica por el offset de QP de croma que libx264 aplica en 4:4:4 (`chroma_qp_offset`); conviene que lo entiendas bien porque contradice la intuición y el profe puede preguntarlo.
+- El trabajador ha refactorizado `/video/resize` (ex2) para compartir el flujo en una función `_procesar_video`. Los tests del ex2 siguen pasando, pero es un cambio en código de un ejercicio anterior que no pedía el enunciado.
+- `docker compose run --rm api pytest` da 34 tests saltados (los que llaman a ffmpeg directamente desde el contenedor de la API, que no lo tiene). Es lo esperado.
+
 ### Qué tuve que arreglar a mano
 TODO (Julio): rellenar después de probarlo en mi Mac.
 
@@ -2500,7 +2522,62 @@ $ docker compose down
 
 ### Prompt
 
-<!-- PROMPT_EX3 -->
+~~~~markdown
+# S2 "MPEG-4 Lab" – instrucciones comunes (léelas antes del ejercicio)
+
+Estás trabajando en el repo de Julio (P1 + S2). Lee primero `CLAUDE.md` y síguelo en todo (arquitectura, `run_ffmpeg` + `ffmpeg_work_dir`, convenciones, tests, git, registro). Fíjate también en cómo están hechos los ejercicios 1 y 2 del S2 (`app/routers/video.py`, `services/video_resize.py`, sus tests y sus secciones de `PROMPTS.md`) y sigue el mismo estilo.
+
+**Modo no interactivo.** Te ha lanzado otro agente (el orquestador) con `claude -p`: **no puedes hacer preguntas** y nadie va a contestar. Si algo no está claro, elige la opción más simple que cumpla el enunciado, sigue adelante y apunta la decisión en la sección *Decisiones* de `PROMPTS.md` (ver abajo). Si algo es imposible (por ejemplo, a FFmpeg le falta un códec), no lo escondas: hazlo lo mejor posible y explícalo.
+
+**Reglas fijas:**
+
+- Rama `Julio-Caballero`. **No hagas push, no cambies de rama, no toques `main`** ni las ramas `ex1-*`.
+- Vídeos: `media/bbb.mp4` (Big Buck Bunny completo, 320x180, 24 fps, H.264 Constrained Baseline + AAC estéreo, 62 MB, ~10 min) y `media/bbb_20s.mp4` (sus 20 primeros segundos, 2 MB). **Nunca se suben**; todo lo que generes para probar va en `media/` (está ignorada). Los tests usan vídeos sintéticos (`testsrc`, `sine`), nunca BBB.
+- Límites actuales: 20 MB por petición (`MAX_UPLOAD_BYTES`), 30 s de espera al worker (`FFMPEG_TIMEOUT`), worker con 1 CPU. No los cambies salvo que el ejercicio lo diga.
+- No adelantes otros ejercicios ni toques la P1 salvo lo que pida el ejercicio.
+- Commits pequeños con el formato de `CLAUDE.md`, añadiendo los archivos por su nombre (nunca `git add -A`, nunca `.coverage`).
+
+**Verificación obligatoria** (pon los comandos y su output real en *Cómo lo he verificado*):
+
+1. `python -m pytest -v` (resumen) y `flake8 app services tests`.
+2. En local: `uvicorn app.main:app --port 8000` en segundo plano, `curl` reales con `media/bbb_20s.mp4` (o lo que pida el ejercicio) y al menos un caso de error. **Para uvicorn al acabar** (Docker usa el mismo puerto).
+3. En Docker (Docker Desktop está abierto): `docker compose up --build -d`, los mismos `curl`, `docker compose logs ffmpeg | tail` para ver que lo ha hecho el worker, y `docker compose down`.
+4. Si el resultado es un vídeo o una imagen, **míralo tú**: extrae uno o varios fotogramas a PNG con ffmpeg (en `media/`) y ábrelos con la herramienta Read para comprobar que se ve lo que tiene que verse.
+
+**Documentación:**
+
+- `S2_RESULTS.md` (en la raíz; créalo si no existe, con un título `# S2 – MPEG-4 Lab: resultados`): añade una sección `## Ejercicio N – <nombre>` con lo que pide el *Deliver* del enunciado (tablas, JSON de ejemplo, salidas de ffprobe, rutas de capturas…).
+- Capturas o fotogramas que sirvan de prueba: `screenshots/s2/exN_<nombre>.png` (PNG pequeños, sí se suben).
+- `PROMPTS.md`: al final, `## Ejercicio N – <nombre>` con estas subsecciones, en este orden:
+  - `### Prompt` → escribe **solo** la línea `<!-- PROMPT_EXN -->` (con el número del ejercicio). El orquestador la sustituye por el prompt literal.
+  - `### Log del agente` → enlace a `agent_logs/exN_<nombre>.md` (lo genera el orquestador; usa el nombre que te indica el ejercicio).
+  - `### Qué hizo la IA` → resumen corto tuyo.
+  - `### Decisiones` → las que has tomado tú sin poder preguntar, con el porqué.
+  - `### Qué tuve que arreglar a mano` → **vacío** (lo escribe Julio).
+  - `### Cómo lo he verificado` → comandos con su output real.
+
+**Al terminar**, tu último mensaje tiene que tener: (1) resumen de lo hecho y de los commits, (2) problemas o dudas que quedan, y (3) **EXPLÍCAMELO TODO**: explicación como profe de los conceptos del ejercicio (qué es, cada argumento de FFmpeg, por qué), enlazada con la teoría de codificación de vídeo, y 2-3 preguntas que le podría hacer el profe a Julio, con respuesta. Julio la estudiará desde el log.
+
+---
+# Ejercicio 3 – Chroma subsampling de un vídeo
+
+> **Chroma subsampling.** Create an endpoint to change the chroma subsampling of a video. Compare file sizes: 4:4:4 vs 4:2:2 vs 4:2:0.
+> Deliver: endpoint + prompt + size comparison
+
+## Qué quiero
+
+- `POST /video/chroma` en `app/routers/video.py`, service nuevo `services/video_chroma.py`. Entrada: el vídeo y `mode`, reutilizando el enum `ChromaMode` de `app/schemas.py` (`4:4:4`, `4:2:2`, `4:2:0`). Salida: MP4 con vídeo H.264 (`libx264`) en `yuv444p` / `yuv422p` / `yuv420p` y el audio en AAC si hay. **Mismo encoder y mismos ajustes en los tres modos** (solo cambia `-pix_fmt`), para que la comparación sea justa. Errores como en `/video/resize` (400 / 422 / 500).
+- Nota: `yuv444p` y `yuv422p` usan los perfiles High 4:4:4 Predictive y High 4:2:2 de H.264; muchos navegadores no los reproducen. Es normal; explícalo.
+- **Comparación de tamaños** (en `S2_RESULTS.md`, sección Ejercicio 3), con `media/bbb_20s.mp4`:
+  1. Tamaño del MP4 que devuelve el endpoint en cada modo (y su bitrate).
+  2. Tamaño de 1 segundo de vídeo **sin comprimir** en cada formato (`-f rawvideo -pix_fmt ...`), y bytes por píxel teóricos (3 / 2 / 1,5).
+  3. Una tabla con las dos cosas y un comentario breve: por qué los crudos van 3 : 2 : 1,5 y por qué en H.264 la diferencia es mucho menor (y por qué el 4:4:4 de BBB no recupera color: el original ya era 4:2:0).
+  4. Comprueba con `ffprobe` el `pix_fmt` y el `profile` de cada salida.
+- Prueba visual: guarda en `screenshots/s2/ex3_chroma_<modo>.png` un fotograma de cada salida (el mismo instante), y míralos.
+- Tests del service y del endpoint, como en el ex2.
+
+Log: `agent_logs/ex3_chroma.md`.
+~~~~
 
 ### Log del agente
 
