@@ -2967,3 +2967,188 @@ Required test coverage of 70% reached. Total coverage: 99.43%
 
 $ docker compose down
 ```
+
+## Ejercicio 5 – El contenedor de BBB (1 vídeo + 3 audios)
+
+### Prompt
+
+<!-- PROMPT_EX5 -->
+
+### Log del agente
+
+[agent_logs/ex5_container.md](agent_logs/ex5_container.md)
+
+### Qué hizo la IA
+
+- **Límite de subida para vídeos** (`app/limites.py`): `MAX_VIDEO_BYTES`
+  (100 MB por defecto, variable `MAX_VIDEO_UPLOAD_BYTES`) para las rutas
+  que empiezan por `/video/`; el resto sigue con 20 MB. `LimiteCuerpo`
+  elige el límite con `limite_para(scope["path"])` antes de leer el
+  cuerpo, y el 413 dice el límite que toca ("máximo 100 MB"). Explicado
+  en el docstring, en `CLAUDE.md` y en el README.
+- **`services/video_container.py`**: `build_container_args` (función pura
+  con el comando) y `make_bbb_container` (ffprobe con `probe` del ex4 para
+  ver que hay vídeo y audio y que `start` cae dentro del vídeo, y luego
+  UN solo ffmpeg). Excepciones propias: `VideoIlegibleError`,
+  `SinPistaDeAudioError`, `InicioFueraDelVideoError`.
+- **`POST /video/bbb-container`** en `app/routers/video.py`: `file` +
+  `start` (float, >= 0, por defecto 0). Devuelve el MP4 de 4 pistas.
+- **Tests**: `tests/test_video_container.py` (17),
+  `tests/test_api_video_container.py` (19) y 9 nuevos en
+  `tests/test_limites.py` (los dos límites, por ruta, y la app real
+  llamada por ASGI con un `Content-Length` de 62 y 101 MB, sin mandar
+  los bytes).
+- **Docs**: README (fila nueva, 100 MB en `/video/*`, variable nueva),
+  `CLAUDE.md` (límite de subida resuelto), `S2_RESULTS.md` (comando,
+  ffprobe de las 4 pistas, contenedor ≠ códec) y
+  `screenshots/s2/ex5_container.png`.
+- 11 commits: límite (`feat` + `test`), service (`feat` + `test`),
+  endpoint (`feat` + `test`), README, `CLAUDE.md`, un `fix` del mensaje
+  del 400 de `start`, resultados y este `PROMPTS.md`.
+
+### Decisiones
+
+- **Bitrates**: AAC mono 64 kb/s (la mitad de los 128 kb/s del AAC
+  estéreo por defecto: la mitad de canales), MP3 estéreo 96 kb/s (más bajo
+  que los 160 kb/s del original, como pide el enunciado), AC-3 192 kb/s
+  (lo habitual en AC-3 estéreo). Se ponen explícitos para que no dependan
+  de los valores por defecto de cada versión de ffmpeg.
+- **Idioma `eng`** en las tres pistas: BBB no tiene diálogos (lo más
+  exacto sería `zxx`, "sin contenido lingüístico", de ISO 639-2), pero
+  `eng` es lo más simple y lo entiende cualquier reproductor. El vídeo se
+  queda con el `und` del original.
+- **Títulos** `AAC mono`, `MP3 estéreo 96 kb/s`, `AC3 estéreo 192 kb/s`.
+  ffmpeg los guarda en la caja `name` y ffprobe avisa `UDTA parsing
+  failed retrying raw` con títulos de 5 letras o más (lo he comprobado:
+  `ABCD` no avisa, `AACmono` sí). Es un aviso del lector y el título se
+  lee bien; no se ha cambiado nada por ello.
+- **`-disposition`**: solo el AAC es la pista por defecto. Sin esto
+  ffmpeg marcaba las tres como `default`, y un reproductor no sabría cuál
+  poner. No lo pedía el enunciado, pero es una línea por pista.
+- **`start` como `float`** (`ge=0`): permite `start=62.5`. Se pasa a
+  ffmpeg con 3 decimales (`f"{start:.3f}"`) porque ffmpeg no entiende
+  `1e-05`. `nan` → 422. `start` ≥ duración → 400. Si quedan menos de 20 s,
+  el MP4 sale más corto (no es un error).
+- **El corte con `-c:v copy` empieza en un fotograma clave**: con `-ss`
+  antes de `-i` ffmpeg salta al clave anterior. En BBB hay uno cada 0,5 s,
+  así que con un `start` entero es exacto. No se ha añadido recodificación
+  para cortes exactos: el enunciado pide no recodificar.
+- **Sin `check_video`**: el service ya llama a ffprobe (que hace falta
+  para saber si hay audio y la duración); un fallo de ffprobe es
+  `VideoIlegibleError` → 400. Un fallo del ffmpeg final es 500 (el
+  archivo sí era un vídeo). Un vídeo cuyo códec no quepa en MP4 (p. ej.
+  Theora) daría 500; no se comprueba el códec.
+- **Solo se usa el PRIMER audio** del archivo (`0:a:0`).
+- **100 MB y no más**: da margen sobre los 62 MB de BBB. El límite de
+  30 s del worker no ha hecho falta tocarlo: con BBB completo tarda 1,8 s
+  en Docker (el vídeo no se recodifica y el audio son solo 20 s).
+- **Memoria**: la API guarda el vídeo 2-3 veces por petición (temporal
+  del formulario en `/tmp`, que en Docker es tmpfs, `file.read()` y la
+  escritura en el volumen). Con 4 peticiones a la vez, ~1,2 GB como
+  mucho, dentro de los 2,5 GB del contenedor de la API. No se ha medido
+  con 4 BBB a la vez.
+
+### Qué tuve que arreglar a mano
+
+### Cómo lo he verificado
+
+```text
+# Encoders en los dos ffmpeg (Mac y Alpine):
+$ ffmpeg -hide_banner -encoders | grep -E " (aac|libmp3lame|ac3|ac3_fixed) "
+ A....D aac                  AAC (Advanced Audio Coding)
+ A....D ac3                  ATSC A/52A (AC-3)
+ A....D ac3_fixed            ATSC A/52A (AC-3) (codec ac3)
+ A....D libmp3lame           libmp3lame MP3 (MPEG audio layer 3) (codec mp3)
+$ docker compose run --rm --entrypoint ffmpeg ffmpeg -hide_banner -encoders | grep ...
+(las mismas 4 líneas)
+
+$ python -m pytest -v
+services/video_container.py      35      0   100%
+app/limites.py                   83      3    96%   154-155, 185
+TOTAL                           938      5    99%
+Required test coverage of 70% reached. Total coverage: 99.47%
+481 passed, 1 skipped in 9.64s
+
+$ flake8 app services tests
+(sin errores)
+
+# --- En local (uvicorn, ffmpeg/ffprobe del Mac) ---
+$ curl -s -o media/bbb_container.mp4 -F "file=@media/bbb.mp4" http://localhost:8000/video/bbb-container
+HTTP 200, 2541520 bytes, 0.272313 s
+$ curl -s -o media/bbb_container_60s.mp4 -F "file=@media/bbb.mp4" -F start=60 http://localhost:8000/video/bbb-container
+HTTP 200, 2707053 bytes, 0.269074 s
+$ curl -F file=@media/sin_audio.mp4 ...
+{"detail":"El vídeo no tiene audio: no hay nada que exportar a AAC, MP3 y AC3."}
+HTTP 400
+$ curl -F file=@media/no_video.txt ...
+{"detail":"El archivo no es un vídeo válido o está corrupto."}
+HTTP 400
+$ curl -F file=@media/vacio.mp4 ...
+{"detail":"El archivo está vacío."}
+HTTP 400
+$ curl -F file=@media/bbb.mp4 -F start=9999 ...
+{"detail":"El recorte no puede empezar ahí: start=9999.0 s está fuera del vídeo (dura 596.458 s)."}
+HTTP 400
+$ curl -F file=@media/bbb.mp4 -F start=-1 ...
+{... "msg":"Input should be greater than or equal to 0" ...}
+HTTP 422
+$ curl -F file=@media/grande_101mb.bin ...
+{"detail": "El archivo es demasiado grande (máximo 100 MB)."}
+HTTP 413
+$ curl -F file=@media/bbb.mp4 -F factor=2 http://localhost:8000/image/resize
+{"detail": "El archivo es demasiado grande (máximo 20 MB)."}
+HTTP 413
+
+$ ffprobe -v error -show_entries stream=index,codec_type,codec_name,channels,bit_rate -of json media/bbb_container.mp4
+h264 (656143) | aac 1 canal (64059) | mp3 2 canales (96000) | ac3 2 canales (192000)
+(salida completa en S2_RESULTS.md)
+$ ffprobe ... media/bbb_container_60s.mp4
+4 pistas de 20.000000 s; format duration=20.000000
+
+# Las 3 pistas de audio tienen sonido (volumedetect, 20 s):
+a:0 (AAC mono)  mean_volume: -24.7 dB  max_volume: -7.7 dB
+a:1 (MP3)       mean_volume: -26.9 dB  max_volume: -6.9 dB
+a:2 (AC3)       mean_volume: -26.4 dB  max_volume: -6.5 dB
+original        mean_volume: -26.4 dB  max_volume: -6.4 dB
+
+# Prueba visual: screenshots/s2/ex5_container.png (fotogramas 0, 240 y 479
+# con start=0 y start=60), abierta y revisada: negro inicial de BBB (YAVG
+# del fotograma 0 del original = 16), prado, pájaro; con start=60, el conejo.
+
+# --- En Docker (docker compose up --build -d) ---
+$ curl -s -o media/bbb_container_docker.mp4 -F "file=@media/bbb.mp4" http://localhost:8000/video/bbb-container
+HTTP 200, 2541008 bytes, 1.824023 s
+$ ... -F start=60
+HTTP 200, 2706789 bytes, 1.482889 s
+sin_audio.mp4 -> 400, no_video.txt -> 400, vacio.mp4 -> 400, start=9999 -> 400 (los mismos mensajes)
+$ ffprobe ... media/bbb_container_docker.mp4
+stream|index=0|codec_name=h264|codec_type=video|bit_rate=656143|disposition:default=1|tag:language=und
+stream|index=1|codec_name=aac|codec_type=audio|channels=1|bit_rate=64160|disposition:default=1|tag:language=eng|tag:name=AAC mono
+stream|index=2|codec_name=mp3|codec_type=audio|channels=2|bit_rate=96004|disposition:default=0|tag:language=eng|tag:name=MP3 estéreo 96 kb/s
+stream|index=3|codec_name=ac3|codec_type=audio|channels=2|bit_rate=192000|disposition:default=0|tag:language=eng|tag:name=AC3 estéreo 192 kb/s
+(los títulos con "é" pasan bien por el archivo .job del volumen)
+
+$ docker compose logs ffmpeg | tail -12
+ffmpeg-1  | 2026-12-21T17:53:21Z [worker] c300e977... empieza ffmpeg (54 argumentos)
+ffmpeg-1  | 2026-12-21T17:53:21Z [worker] c300e977... termina código=0
+ffmpeg-1  | 2026-12-21T17:53:22Z [worker] 06792ebb... empieza ffprobe (7 argumentos)
+ffmpeg-1  | 2026-12-21T17:53:22Z [worker] 06792ebb... termina código=0
+ffmpeg-1  | 2026-12-21T17:53:22Z [worker] e0a86e9a... empieza ffmpeg (54 argumentos)
+ffmpeg-1  | 2026-12-21T17:53:23Z [worker] e0a86e9a... termina código=0
+ffmpeg-1  | 2026-12-21T17:53:23Z [worker] 3b869429... empieza ffprobe (7 argumentos)
+ffmpeg-1  | 2026-12-21T17:53:23Z [worker] 3b869429... termina código=0
+ffmpeg-1  | 2026-12-21T17:53:24Z [worker] ecf419ba... empieza ffprobe (7 argumentos)
+ffmpeg-1  | 2026-12-21T17:53:24Z [worker] ecf419ba... termina código=1
+ffmpeg-1  | 2026-12-21T17:53:24Z [worker] e12629da... empieza ffprobe (7 argumentos)
+ffmpeg-1  | 2026-12-21T17:53:24Z [worker] e12629da... termina código=0
+(cada petición: ffprobe + ffmpeg de 54 argumentos; código=1 = no_video.txt;
+ el último ffprobe = start=9999, que la API rechaza sin llamar a ffmpeg)
+$ docker compose exec api ls -A /data/jobs
+(vacía)
+
+$ docker compose run --rm api pytest -q
+Required test coverage of 70% reached. Total coverage: 99.47%
+441 passed, 41 skipped in 45.24s
+
+$ docker compose down
+```
