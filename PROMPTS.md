@@ -3869,7 +3869,66 @@ screenshots/s2/ex8_histogram.png  (t = 6 s, salida de Docker): vídeo + las 3 gr
 
 ### Prompt
 
-<!-- PROMPT_EX9 -->
+~~~~markdown
+# S2 "MPEG-4 Lab" – instrucciones comunes (léelas antes del ejercicio)
+
+Estás trabajando en el repo de Julio (P1 + S2). Lee primero `CLAUDE.md` y síguelo en todo (arquitectura, `run_ffmpeg` + `ffmpeg_work_dir`, convenciones, tests, git, registro). Fíjate también en cómo están hechos los ejercicios 1 y 2 del S2 (`app/routers/video.py`, `services/video_resize.py`, sus tests y sus secciones de `PROMPTS.md`) y sigue el mismo estilo.
+
+**Modo no interactivo.** Te ha lanzado otro agente (el orquestador) con `claude -p`: **no puedes hacer preguntas** y nadie va a contestar. Si algo no está claro, elige la opción más simple que cumpla el enunciado, sigue adelante y apunta la decisión en la sección *Decisiones* de `PROMPTS.md` (ver abajo). Si algo es imposible (por ejemplo, a FFmpeg le falta un códec), no lo escondas: hazlo lo mejor posible y explícalo.
+
+**Reglas fijas:**
+
+- Rama `Julio-Caballero`. **No hagas push, no cambies de rama, no toques `main`** ni las ramas `ex1-*`.
+- Vídeos: `media/bbb.mp4` (Big Buck Bunny completo, 320x180, 24 fps, H.264 Constrained Baseline + AAC estéreo, 62 MB, ~10 min) y `media/bbb_20s.mp4` (sus 20 primeros segundos, 2 MB). **Nunca se suben**; todo lo que generes para probar va en `media/` (está ignorada). Los tests usan vídeos sintéticos (`testsrc`, `sine`), nunca BBB.
+- Límites actuales: 20 MB por petición (`MAX_UPLOAD_BYTES`), 30 s de espera al worker (`FFMPEG_TIMEOUT`), worker con 1 CPU. No los cambies salvo que el ejercicio lo diga.
+- No adelantes otros ejercicios ni toques la P1 salvo lo que pida el ejercicio.
+- Commits pequeños con el formato de `CLAUDE.md`, añadiendo los archivos por su nombre (nunca `git add -A`, nunca `.coverage`).
+
+**Verificación obligatoria** (pon los comandos y su output real en *Cómo lo he verificado*):
+
+1. `python -m pytest -v` (resumen) y `flake8 app services tests`.
+2. En local: `uvicorn app.main:app --port 8000` en segundo plano, `curl` reales con `media/bbb_20s.mp4` (o lo que pida el ejercicio) y al menos un caso de error. **Para uvicorn al acabar** (Docker usa el mismo puerto).
+3. En Docker (Docker Desktop está abierto): `docker compose up --build -d`, los mismos `curl`, `docker compose logs ffmpeg | tail` para ver que lo ha hecho el worker, y `docker compose down`.
+4. Si el resultado es un vídeo o una imagen, **míralo tú**: extrae uno o varios fotogramas a PNG con ffmpeg (en `media/`) y ábrelos con la herramienta Read para comprobar que se ve lo que tiene que verse.
+
+**Documentación:**
+
+- `S2_RESULTS.md` (en la raíz; créalo si no existe, con un título `# S2 – MPEG-4 Lab: resultados`): añade una sección `## Ejercicio N – <nombre>` con lo que pide el *Deliver* del enunciado (tablas, JSON de ejemplo, salidas de ffprobe, rutas de capturas…).
+- Capturas o fotogramas que sirvan de prueba: `screenshots/s2/exN_<nombre>.png` (PNG pequeños, sí se suben).
+- `PROMPTS.md`: al final, `## Ejercicio N – <nombre>` con estas subsecciones, en este orden:
+  - `### Prompt` → escribe **solo** la línea `<!-- PROMPT_EXN -->` (con el número del ejercicio). El orquestador la sustituye por el prompt literal.
+  - `### Log del agente` → enlace a `agent_logs/exN_<nombre>.md` (lo genera el orquestador; usa el nombre que te indica el ejercicio).
+  - `### Qué hizo la IA` → resumen corto tuyo.
+  - `### Decisiones` → las que has tomado tú sin poder preguntar, con el porqué.
+  - `### Qué tuve que arreglar a mano` → **vacío** (lo escribe Julio).
+  - `### Cómo lo he verificado` → comandos con su output real.
+
+**Al terminar**, tu último mensaje tiene que tener: (1) resumen de lo hecho y de los commits, (2) problemas o dudas que quedan, y (3) **EXPLÍCAMELO TODO**: explicación como profe de los conceptos del ejercicio (qué es, cada argumento de FFmpeg, por qué), enlazada con la teoría de codificación de vídeo, y 2-3 preguntas que le podría hacer el profe a Julio, con respuesta. Julio la estudiará desde el log.
+
+---
+# Ejercicio 9 – Explorador de GOP
+
+> **GOP explorer.** Create an endpoint that returns the frame type sequence (I / P / B) and the size of each frame. Encode BBB with different -g and -bf values and compare. Explain what you see in one paragraph, written by you, without AI.
+> Deliver: JSON or chart + your own paragraph
+
+**Importante:** el párrafo de explicación lo escribe Julio **sin IA**. Tú **no** escribas ninguna explicación ni conclusión del experimento en `S2_RESULTS.md`: deja el hueco (ver abajo). Sí puedes (y debes) explicarle los conceptos en tu mensaje final, para que los entienda, pero esa explicación no va al repo.
+
+## Qué quiero
+
+1. `POST /video/gop` en `app/routers/video.py`, service `services/video_gop.py`, con `run_ffprobe`: `-select_streams v:0 -show_frames -show_entries frame=pict_type,pkt_size,key_frame,best_effort_timestamp_time` en JSON. Respuesta (`response_model`): la secuencia como texto (p. ej. `"IPPPBBP..."`), la lista de fotogramas (`n`, `type`, `size` en bytes, `key_frame`, `time`), y un resumen: número y tamaño medio de I, P y B, posiciones de los I y longitud de cada GOP.
+2. `POST /video/gop-encode`: recodifica el vídeo subido con `libx264` y los parámetros `g` (tamaño máximo de GOP) y `bf` (fotogramas B consecutivos), con rangos razonables (422 fuera de rango), y añade `-sc_threshold 0` para que los I salgan solo cada `g` (explica por qué). Devuelve el MP4.
+3. Experimento con `media/bbb_20s.mp4` vía la API (en Docker si puedes): al menos estas combinaciones: original sin recodificar; `g=12,bf=0`; `g=12,bf=2`; `g=48,bf=2`; `g=250,bf=3`. Para cada una, guarda la respuesta de `/video/gop` en `results/s2/ex9/<nombre>.json` (sí se sube; si pesa mucho, quita la lista de fotogramas y deja la secuencia y el resumen) y el tamaño del MP4.
+4. `S2_RESULTS.md`, Ejercicio 9: una tabla con, por combinación: tamaño total, nº de I/P/B, tamaño medio de I/P/B y los primeros ~30 caracteres de la secuencia. **Solo datos, sin interpretarlos.** Debajo, exactamente:
+
+   ```markdown
+   ### Explicación (Julio, sin IA)
+
+   _PENDIENTE: este párrafo lo escribe Julio sin IA._
+   ```
+5. Tests de los dos endpoints.
+
+Log: `agent_logs/ex9_gop.md`.
+~~~~
 
 ### Log del agente
 
@@ -3908,6 +3967,26 @@ screenshots/s2/ex8_histogram.png  (t = 6 s, salida de Docker): vídeo + las 3 gr
 - **El resto de la recodificación es como en el ex2**: CRF 23, preset medium, `yuv420p`, audio a AAC si lo hay (`-map 0:a:0?`). No se fija la calidad de otra forma, porque el enunciado solo pide cambiar `g` y `bf`.
 - **No se añade gráfica**: el *Deliver* dice "JSON o gráfica" y van los JSON completos (unos 32 KB cada uno; no hizo falta quitar la lista de fotogramas).
 - **No se cambia ningún límite.** `/video/gop` con BBB entero (14 315 fotogramas) tarda 1,7 s en Docker y devuelve un JSON de unos 1 MB.
+
+### Revisión del orquestador
+
+He revisado el trabajo del agente trabajador sin fiarme de su resumen:
+
+- **Commits**: 5 commits: service, endpoints, README, resultados y `PROMPTS.md`. Como en el ex8, los tests van con el service (`tests/test_video_gop.py`) y con el endpoint (`tests/test_api_video_gop.py`), no en un commit `test:` aparte.
+- **Git**: limpio salvo `.coverage`; ningún vídeo ni audio en git. Los 5 JSON de `results/s2/ex9/` pesan unos 32 KB cada uno, así que se han dejado completos.
+- **Tests y estilo**: `python -m pytest -q` → `575 passed, 1 skipped`; `flake8 app services tests` sin errores.
+- **Docker con BBB**: `curl -F file=@media/bbb_20s.mp4 -F g=48 -F bf=2 localhost:8000/video/gop-encode` → `200`, 843 713 B, el mismo tamaño que la tabla de `S2_RESULTS.md`. Ese MP4 a `/video/gop` → secuencia `IBBPBBPBBPBPBPBPP…`, 10 I / 240 P / 230 B, I en 0, 48, 96 … 432 y `gop_lengths` todo 48: coincide byte a byte con la fila `g=48, bf=2`. `g=0` → `422`; un archivo de texto a `/video/gop` → `400`. Después, `docker compose down`.
+- **Sin interpretación**: he leído la sección del Ejercicio 9 de `S2_RESULTS.md` entera. Solo hay endpoints, comandos, la tabla y datos medidos (posiciones de los I, bitrates, tiempos), sin ninguna conclusión. Al final está exactamente `### Explicación (Julio, sin IA)` con `_PENDIENTE: este párrafo lo escribe Julio sin IA._`.
+- **Documentación**: `PROMPTS.md` tiene las subsecciones en orden, con *Qué tuve que arreglar a mano* vacío.
+
+**Qué le he devuelto:** nada; no ha hecho falta ninguna ronda de corrección.
+
+**Pendiente o dudoso (para Julio):**
+
+- **El párrafo de explicación lo tienes que escribir tú, sin IA.**
+- Al recodificar, el audio pasa de AAC a 160 kb/s a 128 kb/s, así que el tamaño del MP4 no compara solo el vídeo. Por eso el trabajador añadió la columna *Bytes de vídeo* (`summary.total_size`), que no pedía el enunciado.
+- El original no es directamente comparable (Constrained Baseline y otra calidad); las filas recodificadas sí se comparan entre ellas.
+- `bf` es un máximo: libx264 no siempre pone todos los B que permite.
 
 ### Qué tuve que arreglar a mano
 
