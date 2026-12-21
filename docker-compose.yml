@@ -8,6 +8,8 @@
 # los dos) con una cola de trabajos basada en archivos:
 #   /data/jobs/<id>.job   argumentos de ffmpeg, uno por línea (API)
 #   /data/jobs/<id>.done  / <id>.err   resultado (worker)
+#   /data/jobs/<id>.probe / <id>.out   S2 ex4: lo mismo con ffprobe; su
+#                         stdout (JSON) en .out (worker)
 #   /data/work/req-XXXX/  entrada y salida.png de cada petición (API)
 # (Detalles del protocolo: services/ffmpeg_runner.py y ffmpeg/worker.sh.)
 #
