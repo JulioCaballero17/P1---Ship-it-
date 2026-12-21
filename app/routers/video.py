@@ -1,7 +1,7 @@
 """Router de vídeo (S2 – MPEG-4 Lab): ``POST /video/resize`` (ex2),
 ``POST /video/chroma`` (ex3), ``POST /video/info`` (ex4),
-``POST /video/bbb-container`` (ex5), ``POST /video/tracks`` (ex6) y
-``POST /video/motion-vectors`` (ex7).
+``POST /video/bbb-container`` (ex5), ``POST /video/tracks`` (ex6),
+``POST /video/motion-vectors`` (ex7) y ``POST /video/histogram`` (ex8).
 
 Aquí irán todos los endpoints de vídeo del S2. Igual que ``image.py``, el
 router no monta comandos de ffmpeg (eso es ``services/video_resize.py`` y
@@ -33,6 +33,10 @@ pistas tiene el archivo y el tipo y códec de cada una
 macroblocks y los vectores de movimiento del original dibujados encima
 (``services/video_motion.py``). Usa el mismo flujo que ``/video/resize``
 (``_procesar_video``).
+
+``/video/histogram`` (ex8) devuelve un MP4 (H.264, sin audio, 896x360) con
+el vídeo a la izquierda y su histograma Y, U, V a la derecha
+(``services/video_histogram.py``). También usa ``_procesar_video``.
 
 Límites (punto abierto de ``CLAUDE.md``; en el ex2 se mantuvieron los de
 las imágenes y en el ex5 se añadió uno propio para el tamaño):
@@ -87,6 +91,7 @@ from services.video_chroma import change_video_chroma
 from services.video_container import (InicioFueraDelVideoError,
                                       SinPistaDeAudioError,
                                       VideoIlegibleError, make_bbb_container)
+from services.video_histogram import draw_yuv_histogram
 from services.video_info import SinPistaDeVideoError, get_video_info
 from services.video_motion import draw_motion_vectors
 from services.video_resize import check_video, resize_video
@@ -130,6 +135,15 @@ RESPUESTA_MP4_MOVIMIENTO = {
         "description": "El vídeo en MP4 (H.264, sin audio) con la rejilla "
                        "de macroblocks y los vectores de movimiento "
                        "dibujados.",
+    },
+}
+
+RESPUESTA_MP4_HISTOGRAMA = {
+    200: {
+        "content": {"video/mp4": {}},
+        "description": "MP4 (H.264 yuv420p, sin audio, 896x360): el vídeo "
+                       "a la izquierda y su histograma Y, U, V a la "
+                       "derecha.",
     },
 }
 
@@ -522,3 +536,34 @@ def motion_vectors_endpoint(
     """
     return _procesar_video(file, draw_motion_vectors,
                            "dibujar los vectores de movimiento")
+
+
+@router.post("/histogram", response_class=Response,
+             responses=RESPUESTA_MP4_HISTOGRAMA)
+def histogram_endpoint(
+    file: Annotated[UploadFile, File(description="Vídeo del que dibujar "
+                                                 "el histograma YUV (MP4, "
+                                                 "MKV, MOV...).")],
+) -> Response:
+    """Devuelve un MP4 con el vídeo a la izquierda y, a la derecha, el
+    histograma de cada fotograma: Y (luma) arriba, U (Cb) en medio y V
+    (Cr) abajo (filtro ``histogram`` de ffmpeg).
+
+    El vídeo se pasa siempre a YUV de 8 bits antes de medir, así que lo
+    que se dibuja son Y, U y V aunque la entrada esté en RGB. Salida de
+    tamaño fijo, 896x360 (vídeo escalado a 640x360 sin deformar + 256 de
+    histograma). Ver ``services/video_histogram.py``.
+
+    Args:
+        file: Vídeo subido (como mucho 100 MB, pero tiene que procesarse
+            en menos de 30 s).
+
+    Returns:
+        Response: El MP4 (``video/mp4``).
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
+            si ffmpeg falla, no está instalado o el worker no responde.
+    """
+    return _procesar_video(file, draw_yuv_histogram,
+                           "dibujar el histograma YUV")
