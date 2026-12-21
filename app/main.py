@@ -42,7 +42,8 @@ app = FastAPI(
     ),
 )
 
-# Ejercicio 10 (AI_ATTACKS.md): ningún cuerpo de petición de más de 20 MB.
+# Ejercicio 10 (AI_ATTACKS.md): ningún cuerpo de petición de más de 20 MB
+# (100 MB en /video/, desde el ex5 del S2: ver app/limites.py).
 # Es un middleware: se ejecuta ANTES que cualquier endpoint, así que un
 # archivo enorme se corta sin llegar a guardarse ni a leerse entero.
 # https://fastapi.tiangolo.com/advanced/middleware/

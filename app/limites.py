@@ -19,8 +19,27 @@ ataques. Aquí están las defensas, en un solo sitio:
    vez; las demás reciben 503 al momento (con ``Retry-After``) en vez de
    hacer cola y bloquearlo todo.
 
-Los tres valores se pueden cambiar con variables de entorno (se leen al
+Los valores se pueden cambiar con variables de entorno (se leen al
 arrancar la API).
+
+**S2, ex5: límite propio para los vídeos.** Los 20 MB están pensados para
+imágenes, pero el ex5 pide recortar Big Buck Bunny COMPLETO
+(``media/bbb.mp4``, 62 MB): con 20 MB daría 413. Las rutas que empiezan
+por ``/video/`` tienen su propio límite, ``MAX_VIDEO_BYTES`` (100 MB por
+defecto, variable ``MAX_VIDEO_UPLOAD_BYTES``); el resto de la API sigue
+con 20 MB. Por qué así y no subiendo el límite general:
+
+- Las imágenes no necesitan más: un PNG de 100 MB solo serviría para
+  atacar (``comprobar_pixeles`` mira los píxeles, pero el archivo ya se
+  habría recibido y guardado entero).
+- 100 MB da margen sobre los 62 MB de BBB sin abrir la puerta a vídeos
+  enormes. Coste en memoria de la API: el cuerpo se guarda en un temporal
+  (``/tmp``, que en Docker es memoria), luego se lee entero y se escribe
+  en el volumen; unos 2-3 veces el archivo por petición. Con
+  ``MAX_PESADAS`` = 4 a la vez, ~1,2 GB en el peor caso, dentro de los
+  2,5 GB del contenedor de la API.
+- Se decide por la RUTA (``scope["path"]``), que se conoce antes de leer
+  el cuerpo: así se sigue cortando con 413 sin leer ni un byte de más.
 
 Fuentes:
     - ASGI (scope, receive, send):
@@ -50,6 +69,14 @@ from PIL import Image
 # 20 MB por petición. La foto del S1 pesa 68 KB; una foto de móvil en JPEG,
 # unos pocos MB. Un PNG de 2048x2048 en color sin comprimir bien, ~12 MB.
 MAX_BYTES = int(os.environ.get("MAX_UPLOAD_BYTES", 20 * 1024 * 1024))
+
+# S2, ex5: 100 MB por petición en las rutas /video/ (ver arriba). BBB
+# completo (320x180, ~10 min) pesa 62 MB.
+MAX_VIDEO_BYTES = int(os.environ.get("MAX_VIDEO_UPLOAD_BYTES",
+                                     100 * 1024 * 1024))
+
+# Prefijo de las rutas que usan MAX_VIDEO_BYTES (el del router de vídeo).
+PREFIJO_VIDEO = "/video/"
 
 # 4 megapíxeles (2048 x 2048), unas 3 veces la foto del S1 (1138 x 1161).
 # Medido en el ex10: con 16 MP, /battle llegaba a 1,7 GB de RAM y
@@ -87,7 +114,8 @@ async def _responder_413(send: Callable[[dict], Awaitable[None]],
 
 
 class LimiteCuerpo:
-    """Middleware ASGI que corta las peticiones de más de ``max_bytes``.
+    """Middleware ASGI que corta las peticiones de más de ``max_bytes``
+    (o de ``max_bytes_video`` si la ruta empieza por ``/video/``).
 
     - Si la petición dice cuánto ocupa (cabecera ``Content-Length``) y se
       pasa, 413 sin leer ni un byte del cuerpo.
@@ -100,9 +128,25 @@ class LimiteCuerpo:
     entero en un temporal antes de llegar a nuestro código.
     """
 
-    def __init__(self, app: Any, max_bytes: int = MAX_BYTES) -> None:
+    def __init__(self, app: Any, max_bytes: int = MAX_BYTES,
+                 max_bytes_video: int = MAX_VIDEO_BYTES) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.max_bytes_video = max_bytes_video
+
+    def limite_para(self, ruta: str) -> int:
+        """Bytes máximos para una ruta: el de vídeo (S2, ex5) o el normal.
+
+        Args:
+            ruta: La ruta de la petición (``scope["path"]``).
+
+        Returns:
+            ``max_bytes_video`` si empieza por ``/video/``; si no,
+            ``max_bytes``.
+        """
+        if ruta.startswith(PREFIJO_VIDEO):
+            return self.max_bytes_video
+        return self.max_bytes
 
     async def __call__(self, scope: dict, receive: Callable,
                        send: Callable) -> None:
@@ -110,10 +154,11 @@ class LimiteCuerpo:
             await self.app(scope, receive, send)
             return
 
+        limite = self.limite_para(scope.get("path", ""))
         cabeceras = dict(scope.get("headers", []))
         declarado = cabeceras.get(b"content-length", b"")
-        if declarado.isdigit() and int(declarado) > self.max_bytes:
-            await _responder_413(send, self.max_bytes)
+        if declarado.isdigit() and int(declarado) > limite:
+            await _responder_413(send, limite)
             return
 
         recibidos = 0
@@ -125,7 +170,7 @@ class LimiteCuerpo:
             mensaje = await receive()
             if mensaje["type"] == "http.request":
                 recibidos += len(mensaje.get("body", b""))
-                if recibidos > self.max_bytes:
+                if recibidos > limite:
                     excedido = True
                     raise _CuerpoDemasiadoGrande
             return mensaje
@@ -147,7 +192,7 @@ class LimiteCuerpo:
         except _CuerpoDemasiadoGrande:
             pass
         if excedido and not respuesta_empezada:
-            await _responder_413(send, self.max_bytes)
+            await _responder_413(send, limite)
 
 
 # --- 2. Píxeles ------------------------------------------------------------
