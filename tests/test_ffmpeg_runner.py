@@ -5,6 +5,8 @@
   del contenedor de FFmpeg se simula con un hilo de Python que hace lo
   mismo que ``ffmpeg/worker.sh`` (reclamar con un renombrado, leer un
   argumento por línea y dejar ``.done`` o ``.err``), sin ejecutar ffmpeg.
+  S2, ex4: también entiende los trabajos ``.probe`` de :func:`run_ffprobe`
+  (deja el stdout en ``.out`` antes del ``.done``).
 
 La configuración se cambia con ``monkeypatch.setenv``: funciona porque
 ``ffmpeg_runner`` lee las variables al llamar, no al importar. La fixture
@@ -20,7 +22,9 @@ Fuentes:
       https://docs.python.org/3/library/threading.html
 """
 
+import json
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -40,6 +44,7 @@ from services.ffmpeg_runner import (
     get_shared_dir,
     get_timeout,
     run_ffmpeg,
+    run_ffprobe,
 )
 
 SUBPROCESS_RUN = "services.ffmpeg_runner.subprocess.run"
@@ -49,10 +54,11 @@ ARGS = ["-y", "-i", "/data/work/req-1/mi entrada", "-vf",
         "scale=iw/2:ih/2", "/data/work/req-1/salida.png"]
 
 
-def _proceso(returncode: int, stderr: str = "") -> subprocess.CompletedProcess:
+def _proceso(returncode: int, stderr: str = "",
+             stdout: str = "") -> subprocess.CompletedProcess:
     """Crea un resultado falso de subprocess.run con el código indicado."""
     return subprocess.CompletedProcess(args=[], returncode=returncode,
-                                       stdout="", stderr=stderr)
+                                       stdout=stdout, stderr=stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -199,8 +205,9 @@ def test_local_sin_ffmpeg_propaga_file_not_found(mock_run):
 
 # Lo que hace el worker falso con cada trabajo: recibe la lista de
 # argumentos leída del archivo y devuelve (código, stderr), o None para
-# "reclamarlo y no contestar nunca".
-Respuesta = Callable[[list[str]], tuple[int, str] | None]
+# "reclamarlo y no contestar nunca". Para un .probe puede devolver
+# (código, stderr, stdout): el stdout se deja en <id>.out.
+Respuesta = Callable[[list[str]], tuple | None]
 
 
 @pytest.fixture
@@ -218,8 +225,10 @@ def worker_falso(modo_volume) -> Iterator[Callable[[Respuesta], dict]]:
     """Arranca un hilo que hace de ``ffmpeg/worker.sh``.
 
     Uso: ``visto = worker_falso(respuesta)``. ``visto`` es un dict donde
-    el hilo guarda el contenido crudo del último trabajo (``"crudo"``) y
-    los argumentos leídos (``"args"``), para comprobarlos en el test.
+    el hilo guarda el contenido crudo del último trabajo (``"crudo"``),
+    los argumentos leídos (``"args"``) y el programa que ejecutaría el
+    worker según la extensión (``"programa"``: ``.job`` -> ffmpeg,
+    ``.probe`` -> ffprobe), para comprobarlos en el test.
     """
     parar = threading.Event()
     hilos: list[threading.Thread] = []
@@ -229,8 +238,11 @@ def worker_falso(modo_volume) -> Iterator[Callable[[Respuesta], dict]]:
 
         def bucle() -> None:
             while not parar.is_set():
-                for trabajo in sorted(modo_volume.glob("*.job")):
-                    id_trabajo = trabajo.name.removesuffix(".job")
+                trabajos = [*modo_volume.glob("*.job"),
+                            *modo_volume.glob("*.probe")]
+                for trabajo in sorted(trabajos):
+                    id_trabajo, ext = trabajo.name.split(".")
+                    programa = "ffmpeg" if ext == "job" else "ffprobe"
                     en_curso = modo_volume / f"{id_trabajo}.running"
                     # Reclamar con un renombrado (como "mv" en worker.sh).
                     try:
@@ -239,12 +251,19 @@ def worker_falso(modo_volume) -> Iterator[Callable[[Respuesta], dict]]:
                         continue
                     crudo = en_curso.read_text(encoding="utf-8")
                     visto["crudo"] = crudo
+                    visto["programa"] = programa
                     # Un argumento por línea (como "while read" en sh).
                     visto["args"] = crudo.splitlines()
                     resultado = respuesta(visto["args"])
                     if resultado is None:
                         continue    # lo reclama y no contesta nunca
-                    codigo, stderr = resultado
+                    codigo, stderr = resultado[:2]
+                    # ffprobe bien: el stdout va a .out ANTES del .done.
+                    if codigo == 0 and len(resultado) == 3:
+                        tmp_out = modo_volume / f"{id_trabajo}.out.tmp"
+                        tmp_out.write_text(resultado[2], encoding="utf-8")
+                        os.replace(tmp_out,
+                                   modo_volume / f"{id_trabajo}.out")
                     # Resultado escrito de forma atómica (temporal + mv).
                     tmp = modo_volume / f"{id_trabajo}.result.tmp"
                     if codigo == 0:
@@ -274,6 +293,7 @@ def test_volume_bien(modo_volume, worker_falso):
     error cuando aparece el ``.done``; la cola queda vacía."""
     visto = worker_falso(lambda args: (0, ""))
     run_ffmpeg(ARGS)
+    assert visto["programa"] == "ffmpeg"
     # Un argumento por línea, terminando en "\n" (también la última).
     assert visto["crudo"] == "\n".join(ARGS) + "\n"
     # El argumento con espacios sigue siendo UN argumento.
@@ -330,6 +350,108 @@ def test_volume_timeout_recogido_sin_terminar(monkeypatch, modo_volume,
     with pytest.raises(FFmpegTimeoutError, match="no ha terminado"):
         run_ffmpeg(ARGS)
     assert list(modo_volume.iterdir()) == []
+
+
+# ---------------------------------------------------------------------------
+# run_ffprobe (S2, ex4): lo mismo, pero ejecuta ffprobe y devuelve stdout
+# ---------------------------------------------------------------------------
+
+ARGS_PROBE = ["-v", "error", "-print_format", "json", "-show_format",
+              "-show_streams", "/data/work/req-1/entrada"]
+JSON_PROBE = '{"streams": [], "format": {"format_name": "mov"}}'
+
+
+@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0, stdout=JSON_PROBE))
+def test_ffprobe_local_devuelve_stdout(mock_run):
+    """Ejecuta ["ffprobe", *args] sin shell y devuelve su stdout."""
+    assert run_ffprobe(ARGS_PROBE) == JSON_PROBE
+    assert mock_run.call_args.args[0] == ["ffprobe", *ARGS_PROBE]
+    assert mock_run.call_args.kwargs == {"capture_output": True,
+                                         "text": True}
+
+
+@mock.patch(SUBPROCESS_RUN, return_value=_proceso(
+    1, "entrada: Invalid data found when processing input"))
+def test_ffprobe_local_error(mock_run):
+    """Código != 0 -> FFmpegError que dice "ffprobe falló"."""
+    with pytest.raises(FFmpegError) as info:
+        run_ffprobe(ARGS_PROBE, context="al leer x")
+    mensaje = str(info.value)
+    assert mensaje.startswith("ffprobe falló (código 1) al leer x:\n")
+    assert "Invalid data found" in mensaje
+
+
+@mock.patch(SUBPROCESS_RUN, side_effect=FileNotFoundError("ffprobe"))
+def test_ffprobe_local_sin_ffprobe(mock_run):
+    """Sin ffprobe instalado: FileNotFoundError (el router da 500)."""
+    with pytest.raises(FileNotFoundError):
+        run_ffprobe(ARGS_PROBE)
+
+
+@mock.patch(SUBPROCESS_RUN)
+def test_ffprobe_valida_argumentos(mock_run):
+    """Mismas validaciones que run_ffmpeg, antes de ejecutar nada."""
+    with pytest.raises(ValueError, match="no puede contener saltos"):
+        run_ffprobe(["-i", "a\nb"])
+    with pytest.raises(TypeError, match="tienen que ser str"):
+        run_ffprobe([Path("entrada")])
+    mock_run.assert_not_called()
+
+
+def test_ffprobe_volume_bien(modo_volume, worker_falso):
+    """El trabajo va como .probe (el worker ejecutaría ffprobe), la API
+    devuelve el contenido del .out y la cola queda vacía (.out incluido).
+    """
+    visto = worker_falso(lambda args: (0, "", JSON_PROBE))
+    assert run_ffprobe(ARGS_PROBE) == JSON_PROBE
+    assert visto["programa"] == "ffprobe"
+    assert visto["args"] == ARGS_PROBE
+    assert list(modo_volume.iterdir()) == []
+
+
+def test_ffprobe_volume_error(modo_volume, worker_falso):
+    """Con .err: FFmpegError "ffprobe falló" y cola vacía."""
+    worker_falso(lambda args: (1, "entrada: Invalid data found", "basura"))
+    with pytest.raises(FFmpegError, match="ffprobe falló .código 1."):
+        run_ffprobe(ARGS_PROBE)
+    assert list(modo_volume.iterdir()) == []
+
+
+def test_ffprobe_volume_done_sin_out(modo_volume, worker_falso):
+    """Un .done sin .out (worker roto) es un FFmpegError, no un crash."""
+    worker_falso(lambda args: (0, ""))
+    with pytest.raises(FFmpegError, match="no ha dejado la salida"):
+        run_ffprobe(ARGS_PROBE)
+    assert list(modo_volume.iterdir()) == []
+
+
+def test_ffprobe_volume_timeout(monkeypatch, modo_volume):
+    """Sin worker: FFmpegTimeoutError y el .probe se borra."""
+    monkeypatch.setenv("FFMPEG_TIMEOUT", "0.3")
+    with pytest.raises(FFmpegTimeoutError, match="nadie ha recogido"):
+        run_ffprobe(ARGS_PROBE)
+    assert list(modo_volume.iterdir()) == []
+
+
+def test_ffmpeg_en_volume_devuelve_vacio(modo_volume, worker_falso):
+    """run_ffmpeg no devuelve nada aunque el worker deje un .out."""
+    worker_falso(lambda args: (0, "", "no debería leerse"))
+    assert run_ffmpeg(ARGS) is None
+    assert list(modo_volume.iterdir()) == []
+
+
+@pytest.mark.skipif(shutil.which("ffprobe") is None,
+                    reason="ffprobe no está instalado")
+def test_ffprobe_local_de_verdad(tmp_path):
+    """Con el ffprobe instalado: devuelve un JSON con format y streams."""
+    video = tmp_path / "v.mp4"
+    run_ffmpeg(["-y", "-f", "lavfi", "-i", "testsrc=size=32x24:rate=5",
+                "-t", "1", "-pix_fmt", "yuv420p", str(video)])
+    datos = json.loads(run_ffprobe(["-v", "error", "-print_format", "json",
+                                    "-show_format", "-show_streams",
+                                    str(video)]))
+    assert datos["streams"][0]["width"] == 32
+    assert "mp4" in datos["format"]["format_name"]
 
 
 # ---------------------------------------------------------------------------
