@@ -3268,7 +3268,7 @@ $ docker compose down
 
 ```text
 $ python -m pytest -v
-services/video_info.py           72      0   100%
+services/video_info.py           54      0   100%
 services/video_tracks.py         25      0   100%
 app/routers/video.py             98      0   100%
 TOTAL                           985      5    99%
