@@ -1,5 +1,5 @@
-"""Router de vídeo (S2 – MPEG-4 Lab): ``POST /video/resize`` (ex2) y
-``POST /video/chroma`` (ex3).
+"""Router de vídeo (S2 – MPEG-4 Lab): ``POST /video/resize`` (ex2),
+``POST /video/chroma`` (ex3) y ``POST /video/info`` (ex4).
 
 Aquí irán todos los endpoints de vídeo del S2. Igual que ``image.py``, el
 router no monta comandos de ffmpeg (eso es ``services/video_resize.py`` y
@@ -11,6 +11,11 @@ router no monta comandos de ffmpeg (eso es ``services/video_resize.py`` y
 3. Comprueba con ffmpeg que es un vídeo (``check_video``); si no -> 400.
 4. Lo procesa (resolución o croma) y devuelve el MP4.
 5. Si ffmpeg falla, no está instalado o el worker no responde -> 500.
+
+``/video/info`` no devuelve un vídeo sino un JSON (``VideoInfoOut``) con lo
+que dice ffprobe (``services/video_info.py``). No usa ``check_video``: si
+ffprobe no puede leer el archivo ya es un 400, y así es UNA sola llamada
+al worker.
 
 Límites (punto abierto de ``CLAUDE.md``, decidido en el ex2: NO se
 cambian). Se mantienen los de las imágenes de la P1:
@@ -36,6 +41,8 @@ Fuentes:
     - Validaciones numéricas (``ge``, ``le``, ``multiple_of``):
       https://fastapi.tiangolo.com/tutorial/path-params-numeric-validations/
       https://docs.pydantic.dev/latest/concepts/fields/#numeric-constraints
+    - Response Model (``response_model``, ex4):
+      https://fastapi.tiangolo.com/tutorial/response-model/
     - Custom Response (``Response`` con ``media_type``):
       https://fastapi.tiangolo.com/advanced/custom-response/
     - Documentar la respuesta como ``video/mp4`` en OpenAPI:
@@ -55,10 +62,11 @@ from fastapi import (APIRouter, Depends, File, Form, HTTPException,
 from fastapi.responses import Response
 
 from app.limites import limitar_concurrencia
-from app.schemas import ChromaMode
+from app.schemas import ChromaMode, VideoInfoOut
 from services.ffmpeg_runner import (FFmpegError, FFmpegTimeoutError,
                                     ffmpeg_work_dir)
 from services.video_chroma import change_video_chroma
+from services.video_info import SinPistaDeVideoError, get_video_info
 from services.video_resize import check_video, resize_video
 
 # prefix="/video": las rutas quedan como /video/resize y /video/chroma.
@@ -110,7 +118,9 @@ def _error_500(error: Exception, accion: str) -> HTTPException:
         detalle = ("El worker de ffmpeg no responde (timeout). ¿Está "
                    "arrancado el contenedor de ffmpeg?")
     elif isinstance(error, FileNotFoundError):
-        detalle = "ffmpeg no está instalado en la máquina donde corre la API."
+        # (ffmpeg o, desde el ex4, ffprobe: van en el mismo paquete).
+        detalle = ("ffmpeg/ffprobe no está instalado en la máquina donde "
+                   "corre la API.")
     else:
         detalle = f"ffmpeg falló al {accion}."
     return HTTPException(status_code=500, detail=detalle)
@@ -245,3 +255,55 @@ def chroma_video_endpoint(
                                                     mode.value),
         "cambiar el submuestreo de croma del vídeo",
     )
+
+
+@router.post("/info", response_model=VideoInfoOut)
+def info_video_endpoint(
+    file: Annotated[UploadFile, File(description="Vídeo a analizar (MP4, "
+                                                 "MKV, MOV...).")],
+) -> dict:
+    """Lee el vídeo con ffprobe y devuelve sus datos principales en JSON.
+
+    Contenedor (formato, duración, tamaño, bitrate total, número de
+    pistas), la primera pista de vídeo (codec, profile, level, tamaño,
+    fps, ``pix_fmt``, bitrate, fotogramas) y la primera de audio si hay
+    (codec, frecuencia, canales, layout, bitrate). Lo que ffprobe no dé
+    sale como ``null``.
+
+    Args:
+        file: Vídeo subido (como mucho 20 MB).
+
+    Returns:
+        dict: Los datos, con la forma de ``VideoInfoOut``.
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío, ffprobe no lo puede
+            leer o no tiene pista de vídeo; 500 si ffprobe no está
+            instalado o el worker no responde.
+    """
+    datos = file.file.read()
+    if not datos:
+        raise HTTPException(status_code=400, detail="El archivo está vacío.")
+
+    with ffmpeg_work_dir() as carpeta:
+        # Nombre fijo y sin extensión: ffprobe detecta el formato mirando
+        # el contenido, no el nombre que manda el cliente.
+        entrada = carpeta / "entrada"
+        entrada.write_bytes(datos)
+        try:
+            return get_video_info(entrada)
+        except (FFmpegTimeoutError, FileNotFoundError) as error:
+            # Culpa nuestra (worker parado o ffprobe sin instalar) -> 500.
+            # FFmpegTimeoutError va ANTES porque es un FFmpegError.
+            raise _error_500(error, "leer la información del vídeo")
+        except FFmpegError:
+            # ffprobe ha fallado leyendo el archivo -> culpa del archivo.
+            raise HTTPException(
+                status_code=400,
+                detail="El archivo no es un vídeo válido o está corrupto.",
+            )
+        except SinPistaDeVideoError:
+            raise HTTPException(
+                status_code=400,
+                detail="El archivo no tiene ninguna pista de vídeo.",
+            )

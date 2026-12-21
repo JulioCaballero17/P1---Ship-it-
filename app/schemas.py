@@ -29,6 +29,8 @@ Fuentes:
     - ``enum``: https://docs.python.org/3/library/enum.html
     - ``typing.Literal`` (``winner_psnr`` / ``winner_ssim``, ejercicio 6):
       https://docs.pydantic.dev/latest/api/standard_library_types/#typingliteral
+    - Campos opcionales (``X | None``, ``null`` en el JSON; S2, ex4):
+      https://docs.pydantic.dev/latest/concepts/models/#required-fields
 """
 
 from enum import Enum
@@ -196,3 +198,98 @@ class BattleOut(BaseModel):
     winner_ssim: Ganador = Field(description="Ganador en SSIM (mismas "
                                              "reglas que winner_psnr).",
                                  examples=["jpeg2000"])
+
+
+# --- POST /video/info (S2, ex4) ----------------------------------------------
+# Todo lo que viene de ffprobe puede faltar (p. ej. un MKV no guarda el
+# bitrate de cada pista): por eso casi todos los campos son "X | None".
+
+class ContainerInfoOut(BaseModel):
+    """El contenedor (sección ``format`` de ffprobe)."""
+
+    format_name: str | None = Field(
+        description="Formato del contenedor según ffprobe (los demuxers "
+                    "que lo leen, separados por comas).",
+        examples=["mov,mp4,m4a,3gp,3g2,mj2"],
+    )
+    format_long_name: str | None = Field(description="Nombre largo del "
+                                                     "formato.",
+                                         examples=["QuickTime / MOV"])
+    duration_s: float | None = Field(description="Duración en segundos.",
+                                     examples=[20.011])
+    size_bytes: int | None = Field(description="Tamaño del archivo en "
+                                               "bytes.",
+                                   examples=[2054511])
+    bit_rate: int | None = Field(description="Bitrate total (todas las "
+                                             "pistas + contenedor), en "
+                                             "bits por segundo.",
+                                 examples=[821366])
+    nb_streams: int | None = Field(description="Número de pistas (vídeo, "
+                                               "audio, subtítulos...).",
+                                   examples=[2])
+
+
+class VideoStreamInfoOut(BaseModel):
+    """La primera pista de vídeo."""
+
+    codec_name: str | None = Field(description="Codec de vídeo.",
+                                   examples=["h264"])
+    codec_long_name: str | None = Field(
+        description="Nombre largo del codec.",
+        examples=["H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10"],
+    )
+    profile: str | None = Field(description="Perfil del codec: qué "
+                                            "herramientas de codificación "
+                                            "usa.",
+                                examples=["Constrained Baseline"])
+    level: int | None = Field(
+        description="Nivel tal cual lo da ffprobe (en H.264, el nivel x10: "
+                    "13 = 1.3). Límites de resolución, fps y bitrate que "
+                    "tiene que aguantar el decodificador.",
+        examples=[13],
+    )
+    width: int | None = Field(description="Ancho en píxeles.",
+                              examples=[320])
+    height: int | None = Field(description="Alto en píxeles.",
+                               examples=[180])
+    fps: float | None = Field(description="Fotogramas por segundo medios "
+                                          "(desde avg_frame_rate).",
+                              examples=[24.0])
+    pix_fmt: str | None = Field(description="Formato de píxel (espacio de "
+                                            "color, submuestreo de croma y "
+                                            "bits por muestra).",
+                                examples=["yuv420p"])
+    bit_rate: int | None = Field(description="Bitrate del vídeo, en bits "
+                                             "por segundo.",
+                                 examples=[656143])
+    nb_frames: int | None = Field(description="Número de fotogramas.",
+                                  examples=[480])
+
+
+class AudioStreamInfoOut(BaseModel):
+    """La primera pista de audio."""
+
+    codec_name: str | None = Field(description="Codec de audio.",
+                                   examples=["aac"])
+    sample_rate: int | None = Field(description="Frecuencia de muestreo "
+                                                "en Hz.",
+                                    examples=[48000])
+    channels: int | None = Field(description="Número de canales.",
+                                 examples=[2])
+    channel_layout: str | None = Field(description="Disposición de los "
+                                                   "canales.",
+                                       examples=["stereo"])
+    bit_rate: int | None = Field(description="Bitrate del audio, en bits "
+                                             "por segundo.",
+                                 examples=[160874])
+
+
+class VideoInfoOut(BaseModel):
+    """Respuesta de ``POST /video/info``: resumen de ``ffprobe``."""
+
+    container: ContainerInfoOut = Field(description="El contenedor.")
+    video: VideoStreamInfoOut = Field(description="La primera pista de "
+                                                  "vídeo.")
+    audio: AudioStreamInfoOut | None = Field(description="La primera "
+                                                         "pista de audio; "
+                                                         "null si no hay.")
