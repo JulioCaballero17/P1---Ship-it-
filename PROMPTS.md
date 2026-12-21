@@ -2237,6 +2237,21 @@ Si algo del enunciado o del repo no te cuadra, pregúntame antes de inventártel
 
 ### Qué tuve que arreglar a mano
 
+- La rama `Julio-Caballero` iba 53 commits por detrás de `main` (el prompt
+  daba por hecho que estaba al día). El agente lo detectó y paró a
+  preguntar; la actualicé con `git merge --ff-only origin/main` antes de
+  escribir `CLAUDE.md`.
+- La plantilla decía sacar las ramas de la comparación desde `main`; al
+  final las saqué desde `Julio-Caballero` (mismo contenido, sin tener que
+  hacer PR a `main` todavía).
+- El agente avisó de una "fuga": `PROMPTS.md` y `EX1_COMPARISON.md` cuentan
+  las reglas de `CLAUDE.md`. Los borré en las DOS ramas, para que la única
+  diferencia fuera `CLAUDE.md`.
+- Big Buck Bunny venía en un `.zip`: lo descomprimí en `media/bbb.mp4` y
+  comprobé con `ffprobe` y `git status` que no se sube.
+- Rellené yo los resultados y la conclusión de `EX1_COMPARISON.md`
+  después de las dos sesiones.
+
 ### Cómo lo he verificado
 
 ```text
