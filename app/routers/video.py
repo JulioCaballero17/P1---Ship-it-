@@ -510,7 +510,8 @@ def motion_vectors_endpoint(
 
     Args:
         file: Vídeo subido (como mucho 100 MB, pero tiene que procesarse
-            en menos de 30 s: con 320x180 unos 20 s de vídeo).
+            en menos de 30 s. Medido en Docker a 320x180: 20 s de vídeo
+            -> 2,7 s; Big Buck Bunny entero (10 min) -> timeout, 500).
 
     Returns:
         Response: El MP4 (``video/mp4``), del mismo tamaño que la entrada.
