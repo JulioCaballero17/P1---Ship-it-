@@ -2650,6 +2650,11 @@ He revisado el trabajo del agente trabajador sin fiarme de su resumen:
 
 ### Qué tuve que arreglar a mano
 
+- No tuve que tocar código: los tests y la prueba en Docker con `media/bbb_20s.mp4` salieron bien a la primera.
+- Hay un resultado que no esperaba: el 4:4:4 ocupa menos que el 4:2:0 (761 439 B frente a 773 134 B). Lo he revisado y no es un fallo del endpoint. Según la explicación del agente, libx264 cuantiza el croma de otra forma en 4:4:4 (offset de QP de croma), así que lo comprime más.
+- El agente refactorizó `/video/resize` (ex2) en una función común, `_procesar_video`, para no repetir código. El enunciado no lo pedía, pero lo dejo: los tests del ex2 siguen pasando.
+- `docker compose run --rm api pytest` salta 34 tests, los que llaman a ffmpeg directamente desde el contenedor de la API, que no lo tiene. Es lo esperado.
+
 ### Cómo lo he verificado
 
 ```text
@@ -2887,6 +2892,11 @@ He revisado el trabajo del agente trabajador sin fiarme de su resumen:
 - Error mío (orquestador) al cerrar el ex3: la revisión del ex3 se insertó primero en la sección del ejercicio 3 de la P1; lo corregí en un commit aparte (`docs: move ex3 orchestrator review to the S2 section`).
 
 ### Qué tuve que arreglar a mano
+
+- Nada en el código. Se separaron bien los cambios en el runner, en el worker (trabajos `.probe`) y en el endpoint.
+- El agente cambió el texto del error 500 de todos los endpoints `/video/*` para cuando falta ffmpeg o ffprobe. Afecta un poco al ex2 y al ex3, pero lo dejo porque el mensaje queda más claro.
+- Un archivo sin pista de vídeo (por ejemplo, un WAV) da 400. No lo decía el enunciado, pero me parece correcto: `/video/info` describe un vídeo.
+- `level` sale como el entero que da ffprobe (`13` = nivel 1.3). Lo dejo así y lo explico en `S2_RESULTS.md`.
 
 ### Cómo lo he verificado
 
@@ -3143,6 +3153,11 @@ He revisado el trabajo del agente trabajador sin fiarme de su resumen:
 
 ### Qué tuve que arreglar a mano
 
+- Nada en el código. La primera ejecución del agente se cortó por el límite de uso antes de hacer commits, y se retomó en la misma sesión.
+- ffprobe muestra los títulos de las pistas como etiqueta `name` y no como `title`, con el aviso `UDTA parsing failed`. Está explicado en `S2_RESULTS.md`. El test `test_mp4_con_cuatro_pistas` depende de esto, así que puede fallar con versiones de ffmpeg más antiguas (con la 6.1 falla).
+- La tabla de errores del ex4 dice que `bbb.mp4` da 413 en `/video/info`. Con el nuevo límite de 100 MB para vídeo eso ya no pasa. La dejo como registro del ex4 y lo explico aquí.
+- Con `-c:v copy` el corte empieza en el fotograma clave anterior a `start`, no exactamente en `start`.
+
 ### Cómo lo he verificado
 
 ```text
@@ -3345,6 +3360,10 @@ He revisado el trabajo del agente trabajador sin fiarme de su resumen:
 - El idioma `und` se devuelve como `null`, y el título sale de `title` o, si no hay, de `name` (por lo que se vio en el ex5).
 
 ### Qué tuve que arreglar a mano
+
+- Nada en el código. Los dos `refactor:` que necesitaba (helpers públicos en `video_info` y el flujo "solo ffprobe") van en commits aparte, y los tests del ex4 siguen pasando.
+- Un WAV da 200 con 1 pista de audio, mientras que `/video/info` da 400. Lo dejo así: un contador de pistas puede contar audio aunque no haya vídeo.
+- El idioma `und` se devuelve como `null`. El título sale de `title` o, si no existe, de `name` (por lo que se vio en el ex5).
 
 ### Cómo lo he verificado
 
@@ -3568,6 +3587,11 @@ He revisado el trabajo del agente trabajador sin fiarme de su resumen:
 - El trabajador no ha comprobado la versión exacta en la que ffmpeg quitó `-debug vis_mb_type`.
 
 ### Qué tuve que arreglar a mano
+
+- Nada en el código. He comprobado que *Primer comando de la IA* se commiteó antes de ejecutar ffmpeg y que no se tocó después.
+- El agente añadió un `fix:` para codificar la salida a CRF 18: con la calidad por defecto salían "puntos fantasma" que no eran vectores.
+- Los bloques que se ven son la rejilla fija de 16x16 de `codecview`, no la partición real que elige el encoder (16x8, 8x8…).
+- Limitación que no cambio porque el enunciado no lo pide: con BBB entero (10 min) da 500 por el timeout de 30 s del worker, y el worker sigue procesando el trabajo abandonado.
 
 ### Cómo lo he verificado
 
@@ -3821,6 +3845,11 @@ He revisado el trabajo del agente trabajador sin fiarme de su resumen:
 - El vídeo se escala siempre a 640x360 (BBB es 320x180) para que las gráficas se vean bien, y la salida va sin audio. Son decisiones del trabajador, apuntadas en *Decisiones*.
 
 ### Qué tuve que arreglar a mano
+
+- Nada en el código. Los tests van en el mismo commit que el service y el endpoint, no en un `test:` aparte como en los otros ejercicios. Es solo una cuestión de estilo y lo dejo.
+- He comprobado en la captura que se dibujan Y, U y V y no R, G, B: lo confirman las barras de referencia de debajo de cada gráfica.
+- Límite de duración: 20 s de BBB tardan unos 10 s, y con ~60 s o más se pasa del timeout y da 500. Está apuntado en el README.
+- El vídeo se escala a 640x360 para que las gráficas se lean bien y la salida va sin audio. Son decisiones del agente que acepto.
 
 ### Cómo lo he verificado
 
