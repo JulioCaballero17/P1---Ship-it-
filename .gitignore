@@ -7,6 +7,8 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+# Datos de cobertura que deja pytest-cov
+.coverage
 
 # Entornos virtuales
 venv/
