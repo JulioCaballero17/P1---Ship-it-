@@ -300,8 +300,14 @@ def _run_local(args: list[str], contexto: str,
     cmd = [programa, *args]
     # capture_output=True guarda stdout/stderr en vez de llenar la terminal,
     # y text=True los devuelve como str (para el mensaje de error y, con
-    # ffprobe, para devolver el JSON).
-    resultado = subprocess.run(cmd, capture_output=True, text=True)
+    # ffprobe, para devolver el JSON). encoding fijo: ffmpeg y ffprobe
+    # escriben en UTF-8, pero sin él Python usa la codificación del
+    # sistema (cp1252 en Windows) y rompe las tildes. errors="replace":
+    # un byte raro en los metadatos no tira la petición (igual que en el
+    # modo volume).
+    # https://docs.python.org/3/library/subprocess.html#frequently-used-arguments
+    resultado = subprocess.run(cmd, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
     # 0 = todo bien; cualquier otro código es un fallo del programa.
     if resultado.returncode != 0:
         raise FFmpegError(_mensaje_fallo(resultado.returncode, contexto,

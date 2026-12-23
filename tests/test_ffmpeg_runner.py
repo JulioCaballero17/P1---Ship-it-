@@ -26,6 +26,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -158,14 +159,19 @@ def test_rechaza_argumentos_que_no_son_str(mock_run):
 # Modo local
 # ---------------------------------------------------------------------------
 
+# encoding fijo: sin él, Python usa la codificación del sistema (cp1252 en
+# Windows) y "Español" sale "EspaÃ±ol".
+KWARGS_SUBPROCESS = {"capture_output": True, "text": True,
+                     "encoding": "utf-8", "errors": "replace"}
+
+
 @mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
 def test_local_ejecuta_ffmpeg_con_los_argumentos(mock_run):
     """Ejecuta ["ffmpeg", *args] sin shell y capturando la salida."""
     run_ffmpeg(ARGS)
     mock_run.assert_called_once()
     assert mock_run.call_args.args[0] == ["ffmpeg", *ARGS]
-    assert mock_run.call_args.kwargs == {"capture_output": True,
-                                         "text": True}
+    assert mock_run.call_args.kwargs == KWARGS_SUBPROCESS
 
 
 @mock.patch(SUBPROCESS_RUN,
@@ -366,8 +372,16 @@ def test_ffprobe_local_devuelve_stdout(mock_run):
     """Ejecuta ["ffprobe", *args] sin shell y devuelve su stdout."""
     assert run_ffprobe(ARGS_PROBE) == JSON_PROBE
     assert mock_run.call_args.args[0] == ["ffprobe", *ARGS_PROBE]
-    assert mock_run.call_args.kwargs == {"capture_output": True,
-                                         "text": True}
+    assert mock_run.call_args.kwargs == KWARGS_SUBPROCESS
+
+
+def test_local_lee_la_salida_como_utf8():
+    """Proceso de verdad: las tildes se leen bien y un byte que no es
+    UTF-8 (metadatos en latin-1) sale como U+FFFD en vez de lanzar
+    UnicodeDecodeError. Usa python en vez de ffprobe."""
+    codigo = r"import sys; sys.stdout.buffer.write(b'Espa\xc3\xb1ol \xf1')"
+    salida = ffmpeg_runner._run_local(["-c", codigo], "", sys.executable)
+    assert salida == "Español \ufffd"
 
 
 @mock.patch(SUBPROCESS_RUN, return_value=_proceso(
