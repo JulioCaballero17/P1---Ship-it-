@@ -1,8 +1,9 @@
-"""Router de vídeo (S2 – MPEG-4 Lab): ``POST /video/resize`` (ex2),
+"""Router de vídeo (S2 – MPEG-4 Lab y P2): ``POST /video/resize`` (ex2),
 ``POST /video/chroma`` (ex3), ``POST /video/info`` (ex4),
 ``POST /video/bbb-container`` (ex5), ``POST /video/tracks`` (ex6),
 ``POST /video/motion-vectors`` (ex7), ``POST /video/histogram`` (ex8),
-``POST /video/gop`` y ``POST /video/gop-encode`` (ex9).
+``POST /video/gop`` y ``POST /video/gop-encode`` (ex9). De la P2:
+``POST /video/convert`` (ex2).
 
 Aquí irán todos los endpoints de vídeo del S2. Igual que ``image.py``, el
 router no monta comandos de ffmpeg (eso es ``services/video_resize.py`` y
@@ -45,6 +46,10 @@ GOP (``services/video_gop.py``). Usa ``_analizar_con_ffprobe``.
 ``/video/gop-encode`` (ex9) recodifica con libx264 con el ``g`` (GOP
 máximo) y ``bf`` (B seguidos) pedidos y devuelve el MP4; usa
 ``_procesar_video``.
+
+``/video/convert`` (P2, ex2) convierte a VP8, VP9, H.265 o AV1 al bitrate
+pedido (``services/video_convert.py``). Usa ``_procesar_video`` con el
+contenedor de cada códec: WebM, salvo H.265, que va en MP4.
 
 Límites (punto abierto de ``CLAUDE.md``; en el ex2 se mantuvieron los de
 las imágenes y en el ex5 se añadió uno propio para el tamaño):
@@ -92,7 +97,7 @@ from fastapi import (APIRouter, Depends, File, Form, HTTPException,
 from fastapi.responses import Response
 
 from app.limites import limitar_concurrencia
-from app.schemas import (ChromaMode, VideoGopOut, VideoInfoOut,
+from app.schemas import (ChromaMode, VideoCodec, VideoGopOut, VideoInfoOut,
                          VideoTracksOut)
 from services.ffmpeg_runner import (FFmpegError, FFmpegTimeoutError,
                                     ffmpeg_work_dir)
@@ -100,6 +105,7 @@ from services.video_chroma import change_video_chroma
 from services.video_container import (InicioFueraDelVideoError,
                                       SinPistaDeAudioError,
                                       VideoIlegibleError, make_bbb_container)
+from services.video_convert import CODECS, convert_video
 from services.video_gop import SinFotogramasError, analyze_gop, encode_gop
 from services.video_histogram import draw_yuv_histogram
 from services.video_info import SinPistaDeVideoError, get_video_info
@@ -164,6 +170,18 @@ RESPUESTA_MP4_GOP = {
                        "pedido + AAC si tiene audio).",
     },
 }
+
+RESPUESTA_CONVERTIDO = {
+    200: {
+        "content": {"video/webm": {}, "video/mp4": {}},
+        "description": "El vídeo convertido: WebM (VP8, VP9 o AV1 + Opus) "
+                       "o MP4 (H.265 + AAC).",
+    },
+}
+
+# P2, ex2: bitrate del vídeo en kb/s. 500 es del orden del original de BBB
+# a 320x180 (656 kb/s). 8000 da de sobra para 1080p.
+BITRATE_MIN, BITRATE_MAX, BITRATE_POR_DEFECTO = 50, 8000, 500
 
 # Límites de ancho y alto. Mínimo 16: menos no tiene sentido para ver un
 # vídeo. Máximo 960x540 (qHD, 16:9 como Big Buck Bunny), por los 30 s de
@@ -669,4 +687,42 @@ def gop_encode_endpoint(
         file,
         lambda entrada, salida: encode_gop(entrada, salida, g, bf),
         "recodificar el vídeo con otro GOP",
+    )
+
+
+@router.post("/convert", response_class=Response,
+             responses=RESPUESTA_CONVERTIDO)
+def convert_video_endpoint(
+    file: Annotated[UploadFile, File(description="Vídeo a convertir "
+                                                 "(MP4, MKV, MOV...).")],
+    codec: Annotated[VideoCodec, Form(description="Códec de salida.")],
+    bitrate: Annotated[int, Form(ge=BITRATE_MIN, le=BITRATE_MAX,
+                                 description="Bitrate objetivo del vídeo "
+                                             "en kb/s (50..8000).")
+                       ] = BITRATE_POR_DEFECTO,
+) -> Response:
+    """Convierte el vídeo a VP8, VP9, H.265 o AV1 y lo devuelve en WebM
+    (H.265: en MP4), con el audio en Opus (H.265: en AAC) si lo tiene.
+
+    Args:
+        file: Vídeo subido (como mucho 100 MB, pero tiene que codificarse
+            en menos de 30 s).
+        codec: ``vp8``, ``vp9``, ``h265`` o ``av1`` (si no, 422).
+        bitrate: Bitrate objetivo, 50..8000 kb/s (si no, 422).
+
+    Returns:
+        Response: El vídeo (``video/webm`` o ``video/mp4``).
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
+            si ffmpeg falla, no está instalado o el worker no responde.
+    """
+    salida_de = CODECS[codec.value]
+    return _procesar_video(
+        file,
+        lambda entrada, salida: convert_video(entrada, salida, codec.value,
+                                              bitrate),
+        f"convertir el vídeo a {salida_de.nombre}",
+        extension=salida_de.extension,
+        media_type=salida_de.media_type,
     )
