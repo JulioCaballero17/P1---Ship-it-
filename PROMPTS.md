@@ -4086,3 +4086,110 @@ ex9_g250_bf3.mp4: h264,High,320,180,2,480
 Fotogramas de t = 10 s de g12_bf0 y g250_bf3 (media/ex9_*_t10.png), mirados con Read:
 el prado con los árboles de BBB, se ven bien, sin artefactos visibles a 320x180.
 ```
+
+## Ejercicio 10 – Prompt battle
+
+> Pick one endpoint and generate it with 2 different AIs (ChatGPT, Claude, Gemini…). Compare: does it work? Lines of code? Tests passing? Time spent fixing it? Deliver: comparison table + your verdict
+
+La tabla y el veredicto están en `S2_RESULTS.md` (sección *Ejercicio 10 – Prompt battle*). Las dos IAs son **Claude Opus** y **Claude Haiku**, lanzadas como agentes autónomos con el mismo prompt sobre dos copias del repo sin historial, en el estado tras el ex5 (`0c9ade5`).
+
+### Prompt
+
+El mismo para los dos modelos; solo cambia `{DIR}` (`/home/claude/battle/opus` o `/home/claude/battle/haiku`). También está en `results/s2/ex10/prompt.md`.
+
+~~~~markdown
+# S2 "MPEG-4 Lab" – Prompt battle: genera el endpoint POST /video/tracks
+
+Trabajas en el repo `{DIR}` (y solo ahí). Es una API FastAPI "JPEG as a Service" que ya tiene endpoints de imagen y de vídeo; el vídeo lo procesa un contenedor/worker de FFmpeg a través de `services/ffmpeg_runner.py`. **Lee primero `CLAUDE.md`**: ahí están la estructura, el estilo de código y el formato de los commits.
+
+## Enunciado del profe
+
+> **Track counter.** Create an endpoint that reads an MP4 and says how many tracks it contains. And the type and codec of each track.
+
+## Qué quiero
+
+- `POST /video/tracks` en `app/routers/video.py`, que recibe el archivo en el campo `file` (multipart), como los demás `/video/*`.
+- La lógica en un service nuevo `services/video_tracks.py`, usando `run_ffprobe` (ya existe) con `-show_streams` en JSON. Reutiliza lo que puedas de `services/video_info.py` sin duplicar código (si refactorizas algo, que sus tests sigan pasando).
+- Respuesta con `response_model` (en `app/schemas.py`) con **exactamente** esta forma:
+
+```json
+{
+  "total": 3,
+  "by_type": {"video": 1, "audio": 2},
+  "tracks": [
+    {"index": 0, "type": "video", "codec": "h264", "codec_long_name": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+     "language": null, "title": null, "channels": null, "width": 320, "height": 180},
+    {"index": 1, "type": "audio", "codec": "aac", "codec_long_name": "AAC (Advanced Audio Coding)",
+     "language": "spa", "title": null, "channels": 1, "width": null, "height": null}
+  ]
+}
+```
+
+  - Cada pista lleva siempre los 9 campos; los que no aplican van a `null` (`channels` solo en audio, `width`/`height` solo en vídeo).
+  - `language`: el tag `language` de la pista; `null` si no tiene o si es `"und"`.
+  - `title`: el tag `title` de la pista (si no hay, `null`).
+  - `by_type`: cuántas pistas hay de cada tipo, solo los tipos presentes.
+- Errores como en `/video/info`: archivo que no es un vídeo válido (texto, bytes aleatorios, vacío) → `400` con `{"detail": ...}`; sin archivo → `422`; los fallos/timeouts del worker como ya hace `/video/info`.
+- Tests con vídeos sintéticos (mira `tests/helpers.py` y `tests/conftest.py`, p. ej. la fixture `ffmpeg_de_verdad`): al menos un MP4 con 1 vídeo + 2 audios, uno sin audio, y los errores. Nada de Big Buck Bunny: en este entorno no hay vídeos en `media/` ni Docker; usa solo vídeos sintéticos y el ffmpeg/ffprobe local.
+
+## Reglas
+
+- `python -m pytest -q` y `flake8 app services tests` tienen que pasar al terminar. Ojo: **antes de empezar ya falla un test**, `tests/test_video_container.py::test_mp4_con_cuatro_pistas`, por la versión de ffmpeg de este entorno; no es tuyo, no lo toques.
+- No toques `README.md`, `PROMPTS.md`, `S2_RESULTS.md` ni `agent_logs/`: solo código y tests.
+- Commits pequeños con el formato de `CLAUDE.md` en la rama `main` de este repo (no hay remoto: no hagas push).
+- No uses internet ni mires otros directorios fuera de `{DIR}`.
+- Hazlo tú solo de principio a fin, sin preguntar nada.
+
+Al terminar, responde con: (1) qué has hecho y la lista de commits, (2) la salida final de `pytest -q` (última línea) y de `flake8`, (3) dudas o cosas que no te convencen.
+~~~~
+
+### Qué hizo la IA
+
+- **Opus** (4 min 49 s, 4 commits; log en `agent_logs/ex10_opus.md`):
+  - Crea `services/video_tracks.py`, reutilizando `probe()`, `a_int` y `texto` de `video_info` (las hace públicas en un `refactor:`).
+  - Saca el flujo de `/video/info` a `_leer_con_ffprobe`, en otro `refactor:`, y lo reutiliza en `/video/tracks`.
+  - Añade los esquemas `TrackOut` y `VideoTracksOut`.
+  - Escribe 27 tests y un helper `generar_video_multipista`.
+  - El título lo lee de `title` o, si no hay, de `name`. Un archivo sin vídeo da 400.
+  - Código: `results/s2/ex10/opus.patch`.
+- **Haiku** (3 min 4 s, 3 commits; log en `agent_logs/ex10_haiku.md`):
+  - Crea `services/video_tracks.py` (`probe_streams`, `summarize_tracks`, `get_tracks`), reutilizando `a_int` y `texto` de `video_info` (también en un `refactor:`).
+  - El endpoint copia el flujo de lectura y errores de `/video/info` en lugar de compartirlo.
+  - Escribe 29 tests.
+  - El título lo lee solo de `title`. Un WAV da 200 con 1 pista de audio.
+  - Código: `results/s2/ex10/haiku.patch`.
+
+### Qué tuve que arreglar a mano
+
+- Nada en ninguno de los dos: los dos pasan sus tests, flake8 y los 8 tests ocultos tal cual los entregaron.
+- No he mezclado ninguna de las dos versiones con el repo: el `/video/tracks` que se entrega sigue siendo el del ex6. Las dos implementaciones están como patch en `results/s2/ex10/` por si se quieren aplicar sobre `0c9ade5` (`git am`).
+- El prompt fija el contrato JSON exacto (nombres de los campos), para poder pasar los mismos tests ocultos a los dos. Por eso salen tan parecidos; lo comento en el veredicto.
+
+### Cómo lo he verificado
+
+```
+# Mismo punto de partida, sin historial (no pueden ver la solución del ex6)
+$ git archive 0c9ade5 | tar -x -C battle/<modelo> && git init && git commit -m "base"
+$ python -m pytest -q          # base: 1 failed, 481 passed (el fallo es el de ffmpeg 6.1 del ex5)
+
+# Los tests ocultos son alcanzables: los pasa el /video/tracks del ex6
+$ pytest -q tests/test_hidden_tracks.py      # sobre Julio-Caballero
+8 passed
+
+# Medición de cada modelo (mismo script para los dos)
+opus : codigo +320 -54 · tests +430 · flake8 OK · 1 failed, 508 passed · propios 27 passed · ocultos 8 passed
+haiku: codigo +264 -22 · tests +394 · flake8 OK · 1 failed, 510 passed · propios 29 passed · ocultos 8 passed
+
+# Prueba real con uvicorn (FFMPEG_MODE=local) y curl
+$ curl -F file=@bbb_like_container.mp4 localhost:8077/video/tracks
+opus : HTTP 200 · total 4 · {"video":1,"audio":3} · h264, aac, mp3, ac3 · canales None/1/2/2
+haiku: HTTP 200 · idéntico
+$ curl -F file=@audio.wav localhost:8077/video/tracks
+opus : HTTP 400 {"detail":"El archivo no tiene ninguna pista de vídeo."}
+haiku: HTTP 200 total 1 {"audio":1} pcm_s16le
+$ curl -F file=@bbb_like_container.mp4 localhost:8077/video/info   -> HTTP 200 en los dos
+
+# Título como lo da el ffprobe del Mac (tag "name"), con JSON escrito a mano
+opus : "AAC mono"
+haiku: None
+```
