@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# P2, ex7: la IA que revisa las Pull Requests.
+# Opciones: https://docs.coderabbit.ai/reference/configuration
+language: es
+tone_instructions: >-
+  Sé concreto y directo. Por cada problema, di la entrada que lo provoca y qué
+  pasa. No rellenes: si algo está bien, no lo comentes.
+reviews:
+  profile: assertive
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!s1/**"
+    - "!**/*.patch"
+    - "!agent_logs/**"
+  path_instructions:
+    - path: "services/**/*.py"
+      instructions: >-
+        ffmpeg y ffprobe solo se ejecutan con run_ffmpeg o run_ffprobe, nunca
+        con subprocess. Las rutas salen de ffmpeg_work_dir(). Aquí no hay nada
+        de HTTP. Comprueba que las opciones de ffmpeg existen y están en el
+        lado correcto de -i.
+    - path: "app/routers/**/*.py"
+      instructions: >-
+        400 si el archivo del cliente está mal, 422 si falla la validación y
+        500 si falla ffmpeg. Avisa si se copia código que ya hacen con_datos,
+        _procesar_video o _analizar_con_ffprobe.
+    - path: "tests/**/*.py"
+      instructions: >-
+        Cada test tiene que fallar sin el cambio que prueba. Nada de vídeos
+        reales ni de depender de la versión de ffmpeg.
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "**/CLAUDE.md"
+      - "**/.claude/rules/*.md"
