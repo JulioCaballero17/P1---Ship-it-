@@ -19,8 +19,8 @@ en vídeos cortos el encoder se puede desviar.
 
 Velocidad: medida con 1 CPU (como el contenedor de FFmpeg), 20 s sintéticos
 de 320x180 a 500 kb/s: VP8 9,3 s, VP9 16,5 s, H.265 8,9 s, AV1 5,2 s. VP9
-con ``-cpu-used 2`` tardaba 28,5 s, demasiado cerca de los 30 s de espera
-al worker.
+con ``-cpu-used 2`` tardaba 28,5 s. Desde el ex4 es un trabajo ``largo``
+(300 s de espera al worker), así que también cabe un vídeo en 1080p.
 
 Para que valga cualquier entrada (los dos primeros fallaban sin esto):
 
@@ -91,6 +91,14 @@ CODECS: dict[str, Codec] = {
 }
 
 
+def argumentos_codec(codec: Codec, bitrate_kbps: int) -> list[str]:
+    """Argumentos de ffmpeg para codificar UNA salida con ``codec``: vídeo,
+    bitrate, 4:2:0 de 8 bits y audio estéreo. Los comparten el conversor y
+    la ladder (``services/video_ladder.py``)."""
+    return [*codec.video, "-b:v", f"{bitrate_kbps}k",
+            "-pix_fmt", "yuv420p", "-c:a", codec.audio, "-ac", "2"]
+
+
 def convert_video(input_path: str | Path, output_path: str | Path,
                   codec: str, bitrate_kbps: int) -> Path:
     """Convierte el vídeo al códec pedido.
@@ -131,13 +139,10 @@ def convert_video(input_path: str | Path, output_path: str | Path,
         "-map", "0:v:0",
         "-map", "0:a:0?",
         "-vf", RECORTE_A_PAR,
-        *elegido.video,
-        "-b:v", f"{bitrate_kbps}k",
-        "-pix_fmt", "yuv420p",
-        "-c:a", elegido.audio,
-        "-ac", "2",
+        *argumentos_codec(elegido, bitrate_kbps),
         str(output_path),
     ]
     run_ffmpeg(args, context=f"al convertir a {elegido.nombre} "
-                             f"{input_path!s} -> {output_path!s}")
+                             f"{input_path!s} -> {output_path!s}",
+               largo=True)
     return Path(output_path)
