@@ -15,11 +15,13 @@ app/                    la API: solo HTTP
   main.py               crea la app, GET /health, middleware LimiteCuerpo, include_router
   limites.py            límites contra abusos: tamaño (413), píxeles (413), concurrencia (503)
   schemas.py            modelos de Pydantic y enums (p. ej. ChromaMode)
-  routers/              un archivo por grupo: color, image, jpeg, battle, video, stream (.py)
+  routers/              un archivo por grupo: color, image, jpeg, battle, video, stream, jobs (.py)
+  static/               la web: index.html + web.js, player.html + player.js, estilo.css
 services/               la lógica, sin nada de HTTP
   ffmpeg_runner.py      ÚNICO sitio que ejecuta ffmpeg y ffprobe
   resize.py chroma.py   imágenes, con ffmpeg
   video_*.py            vídeo, uno por endpoint (resize, chroma, info, container, tracks, motion, histogram, gop, convert, ladder, hls)
+  jobs.py               cola de trabajos en segundo plano, con progreso
   color, dct, zigzag, rle, mini_jpeg, metrics, battle, dwt (.py)   numpy/Pillow, sin ffmpeg
 ffmpeg/                 Dockerfile (Alpine) y worker.sh del contenedor de FFmpeg
 tests/                  pytest: conftest.py (fixtures), helpers.py, test_*.py
