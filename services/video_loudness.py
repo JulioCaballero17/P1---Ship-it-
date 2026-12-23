@@ -163,11 +163,13 @@ def measure_loudness(input_path: str | Path,
                    round(20 * math.log10(pico), 1))
 
 
-def filtro_para(volumen: Volumen, cambio: float) -> str:
+def filtro_para(volumen: Volumen, cambio: float,
+                margen: float = MARGEN_PICO) -> str:
     """El filtro que sube ``cambio`` dB un audio que mide ``volumen``, con
-    limitador solo si el pico no cabe."""
+    limitador solo si el pico no cabe. ``margen`` son los dB que se dejan
+    por debajo de ``PICO_MAXIMO``."""
     filtro = f"{ESTEREO},volume={cambio:.2f}dB"
-    techo = PICO_MAXIMO - MARGEN_PICO
+    techo = PICO_MAXIMO - margen
     if volumen.pico_dbtp + cambio <= techo:
         return filtro
     # El limitador mira muestras: a 192 kHz ve también los picos que quedan
@@ -202,19 +204,25 @@ def normalize_loudness(input_path: str | Path, output_dir: str | Path,
     volumen = measure_loudness(entrada, estereo=True)
     contenedor = contenedor_para(
         get_video_info(entrada)["video"]["codec_name"])
-    cambio = objetivo - volumen.lufs
+    cambio, margen = objetivo - volumen.lufs, MARGEN_PICO
     intentos = []
     for n in range(MAX_INTENTOS):
         salida = Path(output_dir) / f"normalizado{n}.{contenedor.extension}"
         run_ffmpeg(
             ["-y", "-i", str(entrada), "-map", "0:v:0", "-map", "0:a:0",
-             "-c:v", "copy", "-af", filtro_para(volumen, cambio),
+             "-c:v", "copy", "-af", filtro_para(volumen, cambio, margen),
              "-c:a", contenedor.audio, "-b:a", "192k", str(salida)],
             context=f"al normalizar el volumen de {entrada!s}", largo=True)
         final = measure_loudness(salida)
         intentos.append(Normalizado(salida, contenedor, final))
         falta = objetivo - final.lufs
-        if abs(falta) <= TOLERANCIA:
+        exceso = max(0.0, final.pico_dbtp - PICO_MAXIMO)
+        if abs(falta) <= TOLERANCIA and not exceso:
             break
         cambio += falta
-    return min(intentos, key=lambda i: abs(objetivo - i.volumen.lufs))
+        if exceso:      # AAC ha subido el pico más de lo previsto
+            margen += exceso + 0.1
+    # Primero, que no se pase de pico; después, el más cercano.
+    return min(intentos, key=lambda i: (
+        max(0.0, i.volumen.pico_dbtp - PICO_MAXIMO),
+        abs(objetivo - i.volumen.lufs)))

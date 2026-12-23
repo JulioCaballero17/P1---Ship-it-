@@ -50,8 +50,9 @@ Lo encontró la propia IA, al ver que tres códecs tenían un fotograma con un 0
 | Pedías −14 LUFS y podía salir a −29,7 | `a28744f` → `a370154` | CodeRabbit |
 | Medía una pista de audio y normalizaba otra | `a28744f` → `a370154` | CodeRabbit |
 | No contaba los picos del final | `a28744f` → `a370154` | CodeRabbit |
+| El pico podía pasarse de −1 dBTP con vídeos largos (salió −0,7) | `a370154` → el commit que añade esta fila | La IA, al preparar el vídeo del ex10 |
 
-Los tres últimos son los más interesantes: había 37 tests del volumen y pasaban todos. Los había escrito la misma IA que el código, así que no probaban lo que ella no había pensado.
+Los tres de CodeRabbit son los más interesantes: había 37 tests del volumen y pasaban todos. Los había escrito la misma IA que el código, así que no probaban lo que ella no había pensado.
 
 ![Resumen de CodeRabbit](P2/ex7/coderabbit.png)
 
