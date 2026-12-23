@@ -860,6 +860,9 @@ def loudness_video_endpoint(
 ) -> dict[str, float]:
     """Mide el volumen del primer audio: LUFS integrados, LRA y pico real.
 
+    Mide los canales originales. ``/video/normalize`` parte de la mezcla a
+    estéreo, así que con un 5.1 los números de partida son otros.
+
     Args:
         file: Vídeo subido (como mucho 100 MB).
 
@@ -888,6 +891,10 @@ def normalize_video_endpoint(
     """Lleva el audio a ``target_lufs`` sin que el pico pase de -1 dBTP, y
     deja la imagen como está. El audio sale en estéreo.
 
+    Con un golpe muy fuerte puede no llegar al objetivo sin pasarse de
+    pico. Lo que mide el resultado va en las cabeceras ``X-Loudness-LUFS``
+    y ``X-True-Peak-dBTP``.
+
     Args:
         file: Vídeo subido (como mucho 100 MB).
         target_lufs: Objetivo, -31..-9 (si no, 422).
@@ -898,11 +905,12 @@ def normalize_video_endpoint(
     Raises:
         HTTPException: Las mismas que ``/video/loudness``.
     """
-    def usar(entrada: Path) -> tuple[bytes, str]:
-        salida, contenedor = normalize_loudness(entrada, entrada.parent,
-                                                target_lufs)
-        return salida.read_bytes(), contenedor.media_type
+    def usar(entrada: Path) -> Response:
+        r = normalize_loudness(entrada, entrada.parent, target_lufs)
+        return Response(
+            content=r.ruta.read_bytes(), media_type=r.contenedor.media_type,
+            headers={"X-Loudness-LUFS": str(r.volumen.lufs),
+                     "X-True-Peak-dBTP": str(r.volumen.pico_dbtp)})
 
-    video, media_type = con_datos(file.file.read(), _con_audio(usar),
-                                  "normalizar el volumen")
-    return Response(content=video, media_type=media_type)
+    return con_datos(file.file.read(), _con_audio(usar),
+                     "normalizar el volumen")

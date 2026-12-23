@@ -27,6 +27,8 @@ def test_medir_normalizar_y_volver_a_medir(client, ffmpeg_de_verdad):
     assert tiene_audio(r.content)
     despues = _subir(client, MEDIR, r.content).json()
     assert despues["integrated_lufs"] == pytest.approx(-30, abs=0.5)
+    assert r.headers["x-loudness-lufs"] == str(despues["integrated_lufs"])
+    assert r.headers["x-true-peak-dbtp"] == str(despues["true_peak_dbtp"])
 
 
 @pytest.mark.parametrize("ruta", [MEDIR, NORMALIZAR])

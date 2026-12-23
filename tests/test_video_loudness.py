@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import shutil
 from pathlib import Path
 
@@ -33,18 +34,20 @@ def _video(ruta: Path, audio: str | None, *extra: str) -> Path:
 
 # --- Sin ffmpeg --------------------------------------------------------------
 
-@pytest.mark.parametrize("volumen, esperado", [
-    (Volumen(-20.0, 5.0, -10.0), "volume=6.00dB"),      # quedaría en -4
-    (Volumen(-8.0, 5.0, 0.5), "volume=-6.00dB"),        # bajar siempre cabe
-    (Volumen(-20.0, 5.0, -7.5), "volume=6.00dB"),       # justo en el techo
-    (Volumen(-20.0, 5.0, -7.4), "loudnorm=I=-14.0:TP=-1.5"),
-    (Volumen(-14.0, 5.0, 0.0), "loudnorm=I=-14.0:TP=-1.5"),
+@pytest.mark.parametrize("pico, cambio, limita", [
+    (-10.0, 6.0, False),    # quedaría en -4
+    (0.5, -6.0, False),     # bajar siempre cabe
+    (-7.5, 6.0, False),     # justo en el techo
+    (-7.4, 6.0, True),
+    (0.0, 0.0, True),
 ])
-def test_solo_comprime_si_el_pico_no_cabe(volumen, esperado):
-    """Fader si el pico queda bajo el techo; si no, loudnorm. Siempre
-    mezclando antes a estéreo."""
-    filtro = filtro_para(volumen, -14.0)
-    assert filtro.startswith(f"aformat=channel_layouts=stereo,{esperado}")
+def test_solo_limita_si_el_pico_no_cabe(pico, cambio, limita):
+    """Fader si el pico queda bajo el techo; si no, también limitador.
+    Siempre mezclando antes a estéreo."""
+    filtro = filtro_para(Volumen(-20.0, 5.0, pico), cambio)
+    assert filtro.startswith(
+        f"aformat=channel_layouts=stereo,volume={cambio:.2f}dB")
+    assert ("alimiter=limit=0.8414" in filtro) is limita
 
 
 @pytest.mark.parametrize("codec, contenedor", [
@@ -85,8 +88,10 @@ def test_real_mide_un_tono(tmp_path):
 
 
 @hay_ffmpeg
-@pytest.mark.parametrize("nombre", ["con espacio", "a,b;c", "it's [1]",
-                                    "dos:puntos"])
+@pytest.mark.parametrize("nombre", [
+    "con espacio", "a,b;c", "it's [1]",
+    pytest.param("dos:puntos", marks=pytest.mark.skipif(
+        os.name == "nt", reason="Windows no admite ':' en una carpeta"))])
 def test_real_rutas_con_caracteres_de_filtro(tmp_path, nombre):
     """La ruta va dentro de un filtro: sus caracteres no se interpretan
     (en Windows todas llevan ``C:``)."""
@@ -118,14 +123,58 @@ def test_real_normaliza_sin_pasar_del_pico(tmp_path, audio, canales):
     """Llega al objetivo y el pico no pasa de -1 dBTP, tampoco con un golpe
     ni con 5.1. La imagen no se toca."""
     video = _video(tmp_path / "v.mp4", audio, *H264_AAC, "-ac", str(canales))
-    salida, contenedor = normalize_loudness(video, tmp_path, -20.0)
-    volumen = measure_loudness(salida)
-    assert volumen.lufs == pytest.approx(-20.0, abs=1.5)
-    assert volumen.pico_dbtp <= -1.0
-    assert contenedor is MP4
-    antes, despues = get_video_info(video), get_video_info(salida)
+    r = normalize_loudness(video, tmp_path, -20.0)
+    assert r.volumen == measure_loudness(r.ruta)
+    assert r.volumen.lufs == pytest.approx(-20.0, abs=0.5)
+    assert r.volumen.pico_dbtp <= -1.0
+    assert r.contenedor is MP4
+    antes, despues = get_video_info(video), get_video_info(r.ruta)
     assert despues["video"]["nb_frames"] == antes["video"]["nb_frames"]
     assert despues["audio"]["channels"] == 2
+
+
+# Los tres casos que encontró la revisión de CodeRabbit en el PR.
+
+@hay_ffmpeg
+def test_real_audio_flojo_con_un_golpe_llega_al_objetivo(tmp_path):
+    """loudnorm en una pasada se quedaba en -29,7 LUFS."""
+    video = _video(tmp_path / "v.mp4",
+                   "aevalsrc='if(lt(t,0.02),0.9,0.01)*sin(2*PI*440*t)':d=5")
+    r = normalize_loudness(video, tmp_path, -14.0)
+    assert r.volumen.lufs == pytest.approx(-14.0, abs=0.5)
+    assert r.volumen.pico_dbtp <= -1.0
+
+
+@hay_ffmpeg
+def test_real_si_no_puede_llegar_da_el_mejor_intento(tmp_path):
+    """Un golpe de 10 ms y casi silencio: no llega, y se sabe."""
+    video = _video(tmp_path / "v.mp4", "aevalsrc='if(between(t,2,2.01),0.9,"
+                   "0.003)*sin(2*PI*440*t)':d=5")
+    r = normalize_loudness(video, tmp_path, -14.0)
+    assert r.volumen == measure_loudness(r.ruta)
+    assert -20 < r.volumen.lufs < -14.5
+    assert r.volumen.pico_dbtp <= -1.0
+
+
+@hay_ffmpeg
+def test_real_mide_el_primer_audio_y_no_el_predeterminado(tmp_path):
+    """El segundo audio, 20 dB más flojo, es el predeterminado."""
+    seno = "aevalsrc=0.1*sin(2*PI*1000*t)|0.1*sin(2*PI*1000*t):d=5"
+    video = _video(tmp_path / "v.mkv", seno, "-f", "lavfi", "-i",
+                   f"{seno},volume=-20dB", "-map", "0:v", "-map", "1:a",
+                   "-map", "2:a", "-disposition:a:0", "0",
+                   "-disposition:a:1", "default", "-c:v", "libx264",
+                   "-c:a", "pcm_s16le")
+    assert measure_loudness(video).lufs == pytest.approx(-20.0, abs=0.3)
+
+
+@hay_ffmpeg
+def test_real_cuenta_un_pico_en_el_ultimo_momento(tmp_path):
+    """0,9 en los últimos 40 ms de 4,99 s: el pico es -0,9 dBTP."""
+    video = _video(tmp_path / "v.mkv", "aevalsrc='if(gt(t,4.95),0.9,0.1)"
+                   "*sin(2*PI*1000*t)':d=4.99", "-c:v", "libx264",
+                   "-c:a", "pcm_s16le")
+    assert measure_loudness(video).pico_dbtp == pytest.approx(-0.9, abs=0.2)
 
 
 @hay_ffmpeg
@@ -133,8 +182,8 @@ def test_real_vp9_sale_en_webm(tmp_path):
     """La imagen VP9 no se recodifica: WebM con Opus."""
     video = _video(tmp_path / "v.webm", "sine=duration=5", "-c:v",
                    "libvpx-vp9", "-c:a", "libopus")
-    salida, contenedor = normalize_loudness(video, tmp_path)
-    info = get_video_info(salida)
-    assert contenedor is WEBM
+    r = normalize_loudness(video, tmp_path)
+    info = get_video_info(r.ruta)
+    assert r.contenedor is WEBM
     assert (info["video"]["codec_name"], info["audio"]["codec_name"]) == (
         "vp9", "opus")
