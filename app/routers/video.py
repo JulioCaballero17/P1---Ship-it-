@@ -4,7 +4,8 @@
 ``POST /video/motion-vectors`` (ex7), ``POST /video/histogram`` (ex8),
 ``POST /video/gop`` y ``POST /video/gop-encode`` (ex9). De la P2:
 ``POST /video/convert`` (ex2), ``POST /video/ladder`` (ex4) y
-``POST /video/hls`` (ex5).
+``POST /video/hls`` (ex5), ``POST /video/loudness`` y
+``POST /video/normalize`` (ex7).
 
 Aquí irán todos los endpoints de vídeo del S2. Igual que ``image.py``, el
 router no monta comandos de ffmpeg (eso es ``services/video_resize.py`` y
@@ -56,6 +57,9 @@ contenedor de cada códec: WebM, salvo H.265, que va en MP4.
 ``/video/hls`` (P2, ex5) hace esa misma ladder, la empaqueta en HLS
 (``services/video_hls.py``) y devuelve dónde verla. La sirve
 ``app/routers/stream.py``.
+``/video/loudness`` mide el volumen (LUFS, LRA y pico real) y
+``/video/normalize`` lo lleva a un objetivo sin recodificar la imagen
+(``services/video_loudness.py``).
 
 Límites (punto abierto de ``CLAUDE.md``; en el ex2 se mantuvieron los de
 las imágenes y en el ex5 se añadió uno propio para el tamaño):
@@ -105,8 +109,8 @@ from fastapi import (APIRouter, Depends, File, Form, HTTPException,
 from fastapi.responses import Response
 
 from app.limites import limitar_concurrencia
-from app.schemas import (ChromaMode, StreamOut, VideoCodec, VideoGopOut,
-                         VideoInfoOut, VideoTracksOut)
+from app.schemas import (ChromaMode, LoudnessOut, StreamOut, VideoCodec,
+                         VideoGopOut, VideoInfoOut, VideoTracksOut)
 from services.ffmpeg_runner import (FFmpegError, FFmpegTimeoutError,
                                     ffmpeg_work_dir)
 from services.video_chroma import change_video_chroma
@@ -119,6 +123,9 @@ from services.video_histogram import draw_yuv_histogram
 from services.video_hls import MASTER, make_stream
 from services.video_info import SinPistaDeVideoError, get_video_info
 from services.video_ladder import make_ladder_zip
+from services.video_loudness import (LUFS_STREAMING, SilencioError,
+                                     SinAudioError, measure_loudness,
+                                     normalize_loudness)
 from services.video_motion import draw_motion_vectors
 from services.video_resize import check_video, resize_video
 from services.video_tracks import SinPistasError, count_tracks
@@ -200,6 +207,20 @@ RESPUESTA_LADDER = {
 # P2, ex2: bitrate del vídeo en kb/s. 500 es del orden del original de BBB
 # a 320x180 (656 kb/s). 8000 da de sobra para 1080p.
 BITRATE_MIN, BITRATE_MAX, BITRATE_POR_DEFECTO = 50, 8000, 500
+
+RESPUESTA_NORMALIZADO = {
+    200: {
+        "content": {"video/mp4": {}, "video/webm": {},
+                    "video/x-matroska": {}},
+        "description": "El vídeo con la misma imagen y el audio en estéreo "
+                       "al volumen pedido. MP4 o WebM, según su códec, o "
+                       "MKV si no cabe en ninguno.",
+    },
+}
+
+# P2, ex7: LUFS que se pueden pedir. -14 es el valor de streaming; -23, el
+# de televisión (EBU R 128). Por encima de -9 habría que aplastar el audio.
+LUFS_MIN, LUFS_MAX = -31.0, -9.0
 
 # Límites de ancho y alto. Mínimo 16: menos no tiene sentido para ver un
 # vídeo. Máximo 960x540 (qHD, 16:9 como Big Buck Bunny), por los 30 s de
@@ -815,3 +836,73 @@ def hls_video_endpoint(
     return {**stream,
             "master_url": f"/streams/{stream['id']}/{MASTER}",
             "player_url": f"/player?id={stream['id']}"}
+
+
+def _con_audio[T](usar: Callable[[Path], T]) -> Callable[[Path], T]:
+    """Convierte en 400 los vídeos sin un audio que se pueda medir."""
+    def comprobado(entrada: Path) -> T:
+        try:
+            return usar(entrada)
+        except SinAudioError:
+            raise HTTPException(status_code=400,
+                                detail="El vídeo no tiene audio.")
+        except SilencioError:
+            raise HTTPException(
+                status_code=400,
+                detail="El audio es silencio o demasiado corto para medir "
+                       "su volumen.")
+    return comprobado
+
+
+@router.post("/loudness", response_model=LoudnessOut)
+def loudness_video_endpoint(
+    file: Annotated[UploadFile, File(description="Vídeo con audio.")],
+) -> dict[str, float]:
+    """Mide el volumen del primer audio: LUFS integrados, LRA y pico real.
+
+    Args:
+        file: Vídeo subido (como mucho 100 MB).
+
+    Returns:
+        dict: Las medidas, con la forma de ``LoudnessOut``.
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío, no es un vídeo, no
+            tiene audio o es silencio; 500 si ffmpeg o el worker fallan.
+    """
+    volumen = con_datos(file.file.read(), _con_audio(measure_loudness),
+                        "medir el volumen")
+    return {"integrated_lufs": volumen.lufs, "range_lu": volumen.lra,
+            "true_peak_dbtp": volumen.pico_dbtp}
+
+
+@router.post("/normalize", response_class=Response,
+             responses=RESPUESTA_NORMALIZADO)
+def normalize_video_endpoint(
+    file: Annotated[UploadFile, File(description="Vídeo con audio.")],
+    target_lufs: Annotated[float, Form(ge=LUFS_MIN, le=LUFS_MAX,
+                                       description="LUFS integrados que se "
+                                                   "quieren (-31..-9).")
+                           ] = LUFS_STREAMING,
+) -> Response:
+    """Lleva el audio a ``target_lufs`` sin que el pico pase de -1 dBTP, y
+    deja la imagen como está. El audio sale en estéreo.
+
+    Args:
+        file: Vídeo subido (como mucho 100 MB).
+        target_lufs: Objetivo, -31..-9 (si no, 422).
+
+    Returns:
+        Response: El vídeo.
+
+    Raises:
+        HTTPException: Las mismas que ``/video/loudness``.
+    """
+    def usar(entrada: Path) -> tuple[bytes, str]:
+        salida, contenedor = normalize_loudness(entrada, entrada.parent,
+                                                target_lufs)
+        return salida.read_bytes(), contenedor.media_type
+
+    video, media_type = con_datos(file.file.read(), _con_audio(usar),
+                                  "normalizar el volumen")
+    return Response(content=video, media_type=media_type)

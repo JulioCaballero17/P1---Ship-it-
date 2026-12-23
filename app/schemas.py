@@ -476,3 +476,16 @@ class JobOut(BaseModel):
     elapsed_s: float = Field(description="Segundos trabajando.")
     error: str | None = Field(default=None, description="Qué ha fallado.")
     result: JobResultOut | None = None
+
+
+# --- Volumen (P2, ex7) -------------------------------------------------------
+
+class LoudnessOut(BaseModel):
+    """Respuesta de ``POST /video/loudness``."""
+
+    integrated_lufs: float = Field(description="Volumen medio percibido, en "
+                                               "LUFS.", examples=[-30.8])
+    range_lu: float = Field(description="Rango de volumen (LRA), en LU.",
+                            examples=[4.2])
+    true_peak_dbtp: float = Field(description="Pico real, en dBTP.",
+                                  examples=[-9.3])
