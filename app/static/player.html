@@ -174,7 +174,7 @@ function abrir(id) {
   hls.on(Hls.Events.FRAG_LOADING, (_, { frag }) => {
     $("bajando").textContent = `trozo ${frag.sn + 1} en ${niveles[frag.level].height}p`;
   });
-  hls.on(Hls.Events.FRAG_BUFFERED, (_, { frag }) => {
+  hls.on(Hls.Events.FRAG_LOADED, (_, { frag }) => {
     for (const n of niveles) $(`t-${n.height}-${frag.sn}`)?.classList.toggle("bajado", n === niveles[frag.level]);
     $("medida").textContent = mbps(hls.bandwidthEstimate);
   });
