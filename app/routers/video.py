@@ -236,24 +236,20 @@ def _error_500(error: Exception, accion: str) -> HTTPException:
     return HTTPException(status_code=500, detail=detalle)
 
 
-def _procesar_video(file: UploadFile,
-                    procesar: Callable[[Path, Path], object],
-                    accion: str, extension: str = "mp4",
-                    media_type: str = "video/mp4") -> Response:
-    """Flujo común de los endpoints de vídeo: leer, comprobar, procesar
-    con ffmpeg y devolver el vídeo (MP4 si no se dice otra cosa).
+def _con_video[T](file: UploadFile, usar: Callable[[Path], T],
+                  accion: str) -> T:
+    """Flujo común de los endpoints que codifican: leer, comprobar que es
+    un vídeo y hacer algo con él en una carpeta temporal.
 
     Args:
         file: Vídeo subido.
-        procesar: Función ``(entrada, salida)`` del service que escribe el
-            vídeo en ``salida``.
-        accion: Qué hace ``procesar``, para el mensaje del 500.
-        extension: Extensión de la salida, sin punto: con ella ffmpeg
-            elige el contenedor.
-        media_type: Tipo MIME de la respuesta.
+        usar: Función que recibe la ruta del vídeo guardado y devuelve el
+            resultado. Puede escribir en su carpeta, que se borra al
+            acabar.
+        accion: Qué hace ``usar``, para el mensaje del 500.
 
     Returns:
-        Response: El vídeo, con ``media_type``.
+        Lo que devuelva ``usar``.
 
     Raises:
         HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
@@ -264,11 +260,9 @@ def _procesar_video(file: UploadFile,
         raise HTTPException(status_code=400, detail="El archivo está vacío.")
 
     with ffmpeg_work_dir() as carpeta:
-        # Nombres fijos, nunca el del cliente. La entrada no lleva
-        # extensión: ffmpeg detecta el formato mirando el contenido. La
-        # salida sí (.mp4 -> contenedor MP4).
+        # Nombre fijo, nunca el del cliente, y sin extensión: ffmpeg
+        # detecta el formato mirando el contenido.
         entrada = carpeta / "entrada"
-        salida = carpeta / f"salida.{extension}"
         entrada.write_bytes(datos)
 
         # 1) ¿Es un vídeo? Un FFmpegError aquí es culpa del archivo -> 400.
@@ -285,13 +279,39 @@ def _procesar_video(file: UploadFile,
 
         # 2) Procesar. Aquí cualquier fallo es un 500.
         try:
-            procesar(entrada, salida)
+            return usar(entrada)
         except (FFmpegError, FileNotFoundError) as error:
             raise _error_500(error, accion)
 
-        # Leer DENTRO del "with": al salir, la carpeta se borra.
-        video = salida.read_bytes()
-    return Response(content=video, media_type=media_type)
+
+def _procesar_video(file: UploadFile,
+                    procesar: Callable[[Path, Path], object],
+                    accion: str, extension: str = "mp4",
+                    media_type: str = "video/mp4") -> Response:
+    """``_con_video`` para los endpoints que devuelven un archivo.
+
+    Args:
+        file: Vídeo subido.
+        procesar: Función ``(entrada, salida)`` del service que escribe el
+            vídeo en ``salida``.
+        accion: Qué hace ``procesar``, para el mensaje del 500.
+        extension: Extensión de la salida, sin punto: con ella ffmpeg
+            elige el contenedor.
+        media_type: Tipo MIME de la respuesta.
+
+    Returns:
+        Response: El vídeo, con ``media_type``.
+
+    Raises:
+        HTTPException: Las de :func:`_con_video`.
+    """
+    def usar(entrada: Path) -> bytes:
+        salida = entrada.with_name(f"salida.{extension}")
+        procesar(entrada, salida)
+        return salida.read_bytes()
+
+    return Response(content=_con_video(file, usar, accion),
+                    media_type=media_type)
 
 
 def _analizar_con_ffprobe(file: UploadFile,
