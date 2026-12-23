@@ -156,6 +156,22 @@ def test_real_si_no_puede_llegar_da_el_mejor_intento(tmp_path):
     assert r.volumen.pico_dbtp <= -1.0
 
 
+def test_si_el_codec_sube_el_pico_se_repite_con_mas_margen(monkeypatch):
+    """Con Big Buck Bunny entero, AAC dejaba el pico en -0,7 dBTP."""
+    medidas = iter([Volumen(-20.0, 5.0, -3.0), Volumen(-14.0, 5.0, -0.7),
+                    Volumen(-14.2, 5.0, -1.1)])
+    comandos = []
+    monkeypatch.setattr(video_loudness, "measure_loudness",
+                        lambda *a, **k: next(medidas))
+    monkeypatch.setattr(video_loudness, "get_video_info",
+                        lambda e: {"video": {"codec_name": "h264"}})
+    monkeypatch.setattr(video_loudness, "run_ffmpeg",
+                        lambda args, **k: comandos.append(" ".join(args)))
+    assert normalize_loudness("v", "s").volumen.pico_dbtp == -1.1
+    assert "limit=0.8414" in comandos[0]        # techo en -1,5
+    assert "limit=0.8035" in comandos[1]        # y 0,4 dB más abajo
+
+
 @hay_ffmpeg
 def test_real_mide_el_primer_audio_y_no_el_predeterminado(tmp_path):
     """El segundo audio, 20 dB más flojo, es el predeterminado."""

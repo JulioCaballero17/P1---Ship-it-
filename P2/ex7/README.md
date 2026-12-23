@@ -50,6 +50,10 @@ Para el primer fallo proponía `loudnorm` en dos pasadas. Se comparó con un lim
 
 Dos pasadas arreglan unos casos y estropean otros, y en uno el pico pasa del límite de −1 dBTP.
 
+## Un fallo más, después
+
+Al normalizar Big Buck Bunny entero, el pico salió a −0,7 dBTP: AAC lo sube más de lo previsto. Ahora, si el resultado se pasa de −1, se repite con más margen. No lo vio ninguna de las dos IA en la revisión.
+
 ## Límites
 
 - En el último caso de la tabla no se llega a −14 sin pasarse de pico. La API devuelve lo más cercano y dice cuánto mide en las cabeceras `X-Loudness-LUFS` y `X-True-Peak-dBTP`.
