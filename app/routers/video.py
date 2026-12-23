@@ -241,13 +241,13 @@ def _error_500(error: Exception, accion: str) -> HTTPException:
     return HTTPException(status_code=500, detail=detalle)
 
 
-def _con_video[T](file: UploadFile, usar: Callable[[Path], T],
-                  accion: str) -> T:
-    """Flujo común de los endpoints que codifican: leer, comprobar que es
-    un vídeo y hacer algo con él en una carpeta temporal.
+def con_datos[T](datos: bytes, usar: Callable[[Path], T], accion: str) -> T:
+    """Flujo común de los endpoints que codifican (y de los trabajos de
+    ``jobs.py``): comprobar que los datos son un vídeo y hacer algo con él
+    en una carpeta temporal.
 
     Args:
-        file: Vídeo subido.
+        datos: El archivo subido.
         usar: Función que recibe la ruta del vídeo guardado y devuelve el
             resultado. Puede escribir en su carpeta, que se borra al
             acabar.
@@ -260,7 +260,6 @@ def _con_video[T](file: UploadFile, usar: Callable[[Path], T],
         HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
             si ffmpeg falla, no está instalado o el worker no responde.
     """
-    datos = file.file.read()
     if not datos:
         raise HTTPException(status_code=400, detail="El archivo está vacío.")
 
@@ -293,7 +292,7 @@ def _procesar_video(file: UploadFile,
                     procesar: Callable[[Path, Path], object],
                     accion: str, extension: str = "mp4",
                     media_type: str = "video/mp4") -> Response:
-    """``_con_video`` para los endpoints que devuelven un archivo.
+    """``con_datos`` para los endpoints que devuelven un archivo.
 
     Args:
         file: Vídeo subido.
@@ -308,14 +307,14 @@ def _procesar_video(file: UploadFile,
         Response: El vídeo, con ``media_type``.
 
     Raises:
-        HTTPException: Las de :func:`_con_video`.
+        HTTPException: Las de :func:`con_datos`.
     """
     def usar(entrada: Path) -> bytes:
         salida = entrada.with_name(f"salida.{extension}")
         procesar(entrada, salida)
         return salida.read_bytes()
 
-    return Response(content=_con_video(file, usar, accion),
+    return Response(content=con_datos(file.file.read(), usar, accion),
                     media_type=media_type)
 
 
@@ -812,7 +811,7 @@ def hls_video_endpoint(
         HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
             si ffmpeg falla, no está instalado o el worker no responde.
     """
-    stream = _con_video(file, make_stream, "crear el stream")
+    stream = con_datos(file.file.read(), make_stream, "crear el stream")
     return {**stream,
             "master_url": f"/streams/{stream['id']}/{MASTER}",
             "player_url": f"/player?id={stream['id']}"}

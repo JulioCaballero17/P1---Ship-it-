@@ -71,6 +71,7 @@ Fuentes:
 """
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -78,6 +79,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 # Valores por defecto de la configuración (si la variable no existe).
@@ -99,6 +101,13 @@ LINEAS_STDERR = 5
 # Programas que se pueden ejecutar y la extensión de su archivo de
 # trabajo en la cola (la misma tabla está en ffmpeg/worker.sh).
 EXTENSION_TRABAJO = {"ffmpeg": "job", "ffprobe": "probe"}
+
+
+# P2, ex6: archivo donde ffmpeg va escribiendo por dónde va, o None. Es una
+# ContextVar (y no un argumento) para no tener que pasarlo por todos los
+# services: vale solo para el hilo que entra en ``seguir_progreso``.
+# https://docs.python.org/3/library/contextvars.html
+_progreso: ContextVar[Path | None] = ContextVar("progreso", default=None)
 
 
 class FFmpegError(RuntimeError):
@@ -183,6 +192,40 @@ def get_timeout(largo: bool = False) -> float:
             f"de segundos mayor que 0)"
         )
     return segundos
+
+
+def get_data_dir(nombre: str) -> Path:
+    """Carpeta para guardar resultados entre peticiones: en el volumen
+    compartido (modo ``volume``) o en la temporal del sistema."""
+    if get_mode() == "volume":
+        return get_shared_dir() / nombre
+    return Path(tempfile.gettempdir()) / f"practice1-{nombre}"
+
+
+@contextmanager
+def seguir_progreso(archivo: Path) -> Iterator[None]:
+    """Dentro del ``with``, los trabajos ``largo=True`` de este hilo dejan
+    su progreso en ``archivo`` (tiene que estar en la carpeta de
+    ``ffmpeg_work_dir``, que ven los dos contenedores)."""
+    ficha = _progreso.set(archivo)
+    try:
+        yield
+    finally:
+        _progreso.reset(ficha)
+
+
+def leer_progreso(archivo: Path) -> float:
+    """Segundos de vídeo ya codificados según ``archivo`` (0 si aún no hay
+    nada). ffmpeg añade un bloque ``clave=valor`` cada medio segundo; vale
+    el último ``out_time_us``.
+    Fuente: https://ffmpeg.org/ffmpeg.html#Generic-options (``-progress``)
+    """
+    try:
+        texto = archivo.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0.0
+    tiempos = re.findall(r"^out_time_us=(\d+)$", texto, re.MULTILINE)
+    return int(tiempos[-1]) / 1e6 if tiempos else 0.0
 
 
 def _ultimas_lineas(texto: str) -> str:
@@ -301,6 +344,9 @@ def _ejecutar(programa: str, args: list[str], contexto: str,
         worker lo tira porque nadie lo usa).
     """
     args = list(args)
+    archivo = _progreso.get()
+    if largo and archivo is not None:
+        args = ["-progress", str(archivo), *args]
     _validar_argumentos(args)
     if get_mode() == "volume":
         return _run_volume(args, contexto, programa, largo)

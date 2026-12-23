@@ -34,11 +34,10 @@ Fuentes:
 
 import re
 import shutil
-import tempfile
 import uuid
 from pathlib import Path
 
-from services.ffmpeg_runner import get_mode, get_shared_dir, run_ffmpeg
+from services.ffmpeg_runner import get_data_dir, run_ffmpeg
 from services.video_info import get_video_info
 from services.video_ladder import SEGUNDOS_GOP, Ladder, encode_ladder
 
@@ -51,11 +50,8 @@ ID_VALIDO = re.compile(r"[0-9a-f]{32}")
 
 
 def get_streams_dir() -> Path:
-    """Carpeta donde se guardan los streams: en el volumen compartido
-    (modo ``volume``) o en la temporal del sistema (modo ``local``)."""
-    if get_mode() == "volume":
-        return get_shared_dir() / "streams"
-    return Path(tempfile.gettempdir()) / "practice1-streams"
+    """Carpeta donde se guardan los streams."""
+    return get_data_dir("streams")
 
 
 def list_streams() -> list[str]:
@@ -128,7 +124,8 @@ def make_stream(input_path: str | Path) -> dict:
         input_path: Ruta del vídeo de entrada, en su carpeta de trabajo.
 
     Returns:
-        ``{"id": ..., "renditions": [{"name", "height", "target_kbps"}]}``.
+        ``{"id": ..., "renditions": [{"name", "height", "target_kbps",
+        "size_bytes"}]}``.
 
     Raises:
         Las mismas excepciones que :func:`package_hls` y ``encode_ladder``.
@@ -147,5 +144,8 @@ def make_stream(input_path: str | Path) -> dict:
         shutil.rmtree(get_streams_dir() / viejo, ignore_errors=True)
     return {"id": stream_id,
             "renditions": [{"name": p.nombre, "height": p.alto,
-                            "target_kbps": p.kbps}
+                            "target_kbps": p.kbps,
+                            "size_bytes": sum(
+                                t.stat().st_size
+                                for t in (carpeta / p.nombre).glob("*.ts"))}
                            for p in ladder.peldanos]}
