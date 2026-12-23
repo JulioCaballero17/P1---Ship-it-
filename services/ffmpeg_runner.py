@@ -377,6 +377,22 @@ def _run_local(args: list[str], contexto: str,
     return resultado.stdout
 
 
+def _mensaje_timeout(sin_recoger: bool, timeout: float,
+                     contexto: str) -> str:
+    """Mensaje para cuando el worker no contesta a tiempo.
+
+    Args:
+        sin_recoger: Si el ``.job`` sigue en la cola. Entonces nadie lo
+            recogió (worker parado); si no, lo cogió pero no terminó.
+    """
+    motivo = ("nadie ha recogido el trabajo (¿está arrancado el "
+              "contenedor/worker de ffmpeg?)" if sin_recoger else
+              "lo ha recogido pero no ha terminado a tiempo")
+    donde = f" {contexto}" if contexto else ""
+    return (f"el worker de ffmpeg no responde: sin resultado tras "
+            f"{timeout:g} s{donde}; {motivo}")
+
+
 def _run_volume(args: list[str], contexto: str,
                 programa: str = "ffmpeg", largo: bool = False) -> str:
     """Modo ``volume``: deja el trabajo en la cola y espera al worker.
@@ -415,18 +431,8 @@ def _run_volume(args: list[str], contexto: str,
         # 2) Esperar el resultado.
         resultado = _esperar_resultado(hecho, fallo, timeout)
         if resultado is None:
-            # ¿Llegó el worker a reclamarlo? Si el .job sigue ahí, nadie lo
-            # recogió (worker parado); si no, lo cogió pero no terminó.
-            if trabajo.exists():
-                motivo = ("nadie ha recogido el trabajo (¿está arrancado el "
-                          "contenedor/worker de ffmpeg?)")
-            else:
-                motivo = "lo ha recogido pero no ha terminado a tiempo"
-            donde = f" {contexto}" if contexto else ""
             raise FFmpegTimeoutError(
-                f"el worker de ffmpeg no responde: sin resultado tras "
-                f"{timeout:g} s{donde}; {motivo}"
-            )
+                _mensaje_timeout(trabajo.exists(), timeout, contexto))
         codigo, stderr = resultado
         if codigo != 0:
             raise FFmpegError(_mensaje_fallo(codigo, contexto, stderr,

@@ -127,6 +127,13 @@ def _longitudes_gop(posiciones_i: list[int], total: int) -> list[int]:
     return [fin - inicio for inicio, fin in zip(posiciones_i, finales)]
 
 
+def _resumen_tipo(tamanos: list[int]) -> dict[str, Any]:
+    """Cuántos fotogramas hay de un tipo y cuánto ocupan."""
+    total = sum(tamanos)
+    media = round(total / len(tamanos), DECIMALES_MEDIA) if tamanos else None
+    return {"count": len(tamanos), "avg_size": media, "total_size": total}
+
+
 def summarize_gop(datos: dict[str, Any]) -> dict[str, Any]:
     """Resume el JSON de ``ffprobe -show_frames``.
 
@@ -147,14 +154,10 @@ def summarize_gop(datos: dict[str, Any]) -> dict[str, Any]:
         raise SinFotogramasError("el archivo no tiene fotogramas de vídeo")
     fotogramas = [_fotograma(n, f) for n, f in enumerate(frames)]
 
-    por_tipo = {}
-    for tipo in TIPOS:
-        tamanos = [f["size"] for f in fotogramas if f["type"] == tipo]
-        media = (round(sum(tamanos) / len(tamanos), DECIMALES_MEDIA)
-                 if tamanos else None)
-        por_tipo[tipo] = {"count": len(tamanos), "avg_size": media,
-                          "total_size": sum(tamanos)}
-
+    por_tipo = {
+        tipo: _resumen_tipo([f["size"] for f in fotogramas
+                             if f["type"] == tipo])
+        for tipo in TIPOS}
     posiciones_i = [f["n"] for f in fotogramas if f["type"] == "I"]
     return {
         # Un carácter por fotograma; los tipos de 2 letras (SI, SP, BI)
