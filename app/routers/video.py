@@ -3,7 +3,7 @@
 ``POST /video/bbb-container`` (ex5), ``POST /video/tracks`` (ex6),
 ``POST /video/motion-vectors`` (ex7), ``POST /video/histogram`` (ex8),
 ``POST /video/gop`` y ``POST /video/gop-encode`` (ex9). De la P2:
-``POST /video/convert`` (ex2).
+``POST /video/convert`` (ex2) y ``POST /video/ladder`` (ex4).
 
 Aquí irán todos los endpoints de vídeo del S2. Igual que ``image.py``, el
 router no monta comandos de ffmpeg (eso es ``services/video_resize.py`` y
@@ -50,6 +50,8 @@ máximo) y ``bf`` (B seguidos) pedidos y devuelve el MP4; usa
 ``/video/convert`` (P2, ex2) convierte a VP8, VP9, H.265 o AV1 al bitrate
 pedido (``services/video_convert.py``). Usa ``_procesar_video`` con el
 contenedor de cada códec: WebM, salvo H.265, que va en MP4.
+``/video/ladder`` (P2, ex4) devuelve un ZIP con el vídeo en 1080p, 720p,
+480p y 360p, sin ampliar nunca (``services/video_ladder.py``).
 
 Límites (punto abierto de ``CLAUDE.md``; en el ex2 se mantuvieron los de
 las imágenes y en el ex5 se añadió uno propio para el tamaño):
@@ -64,6 +66,8 @@ las imágenes y en el ex5 se añadió uno propio para el tamaño):
   ffmpeg. Por eso la salida es como mucho 960x540 (ver ``ANCHO_MAX`` y
   ``ALTO_MAX``): es lo más grande que, con el recorte de 20 s, se codifica
   con holgura en el contenedor de FFmpeg (1 CPU).
+- **300 s** (``FFMPEG_TIMEOUT_LARGO``) para ``/video/convert`` y
+  ``/video/ladder``, que admiten 1080p (P2, ex4).
 - Como mucho ``MAX_PESADAS`` peticiones pesadas a la vez (503 si no).
 
 ``comprobar_pixeles`` (el límite de 4 megapíxeles de las imágenes) no se
@@ -109,6 +113,7 @@ from services.video_convert import CODECS, convert_video
 from services.video_gop import SinFotogramasError, analyze_gop, encode_gop
 from services.video_histogram import draw_yuv_histogram
 from services.video_info import SinPistaDeVideoError, get_video_info
+from services.video_ladder import make_ladder_zip
 from services.video_motion import draw_motion_vectors
 from services.video_resize import check_video, resize_video
 from services.video_tracks import SinPistasError, count_tracks
@@ -176,6 +181,14 @@ RESPUESTA_CONVERTIDO = {
         "content": {"video/webm": {}, "video/mp4": {}},
         "description": "El vídeo convertido: WebM (VP8, VP9 o AV1 + Opus) "
                        "o MP4 (H.265 + AAC).",
+    },
+}
+
+RESPUESTA_LADDER = {
+    200: {
+        "content": {"application/zip": {}},
+        "description": "ZIP con 1080p.mp4, 720p.mp4, 480p.mp4 y 360p.mp4 "
+                       "(los que quepan en el original) y ladder.json.",
     },
 }
 
@@ -706,7 +719,7 @@ def convert_video_endpoint(
 
     Args:
         file: Vídeo subido (como mucho 100 MB, pero tiene que codificarse
-            en menos de 30 s).
+            en menos de 300 s).
         codec: ``vp8``, ``vp9``, ``h265`` o ``av1`` (si no, 422).
         bitrate: Bitrate objetivo, 50..8000 kb/s (si no, 422).
 
@@ -726,3 +739,29 @@ def convert_video_endpoint(
         extension=salida_de.extension,
         media_type=salida_de.media_type,
     )
+
+
+@router.post("/ladder", response_class=Response, responses=RESPUESTA_LADDER)
+def ladder_video_endpoint(
+    file: Annotated[UploadFile, File(description="Vídeo original (MP4, MKV, "
+                                                 "MOV...), a ser posible en "
+                                                 "1080p.")],
+) -> Response:
+    """Crea la encoding ladder del vídeo: 1080p, 720p, 480p y 360p en H.264,
+    con los fotogramas I alineados cada 2 s, y la devuelve en un ZIP.
+
+    No amplía: con un original en 720p salen 720p, 480p y 360p.
+
+    Args:
+        file: Vídeo subido (como mucho 100 MB, pero tiene que codificarse
+            en menos de 300 s).
+
+    Returns:
+        Response: El ZIP (``application/zip``).
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
+            si ffmpeg falla, no está instalado o el worker no responde.
+    """
+    return _procesar_video(file, make_ladder_zip, "crear la ladder",
+                           extension="zip", media_type="application/zip")

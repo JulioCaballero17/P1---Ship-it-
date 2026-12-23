@@ -32,7 +32,8 @@ La de la P2 (Codec Wars & the Monster API) está en [`P2/`](P2/README.md).
 | `POST /video/histogram` | El vídeo (escalado a 640x360 sin deformar) con su histograma Y, U, V al lado (filtro `histogram`; siempre se mide en YUV, aunque la entrada sea RGB). Tiene que procesarse en < 30 s (~40 s de vídeo a 320x180) | vídeo (máx. 100 MB) | MP4 896x360 (H.264, sin audio) |
 | `POST /video/gop` | Explorador de GOP: tipo (I/P/B) y tamaño de cada fotograma con `ffprobe -show_frames`, la secuencia como texto (`"IBBP..."`) y un resumen (número y tamaño medio de I, P y B, posiciones de los I y longitud de cada GOP) | vídeo (máx. 100 MB) | JSON |
 | `POST /video/gop-encode` | Recodifica el vídeo con `libx264`, GOP máximo `g` y hasta `bf` fotogramas B seguidos, con `-sc_threshold 0` (los I salen solo cada `g`). Tiene que codificarse en < 30 s (20 s de BBB tardan ~3 s en Docker) | vídeo (máx. 100 MB) + `g` (1..600) + `bf` (0..16) | MP4 (H.264 + AAC) |
-| `POST /video/convert` | Convierte el vídeo a VP8, VP9, H.265 o AV1 al bitrate pedido. Tiene que codificarse en < 30 s (20 s de BBB a 320x180 tardan 4–8 s en Docker) | vídeo (máx. 100 MB) + `codec` (`vp8`, `vp9`, `h265` o `av1`) + `bitrate` en kb/s (50..8000, por defecto 500) | WebM (Opus); H.265, en MP4 (AAC) |
+| `POST /video/convert` | Convierte el vídeo a VP8, VP9, H.265 o AV1 al bitrate pedido. Tiene que codificarse en < 300 s (20 s de BBB a 320x180 tardan 4–8 s en Docker) | vídeo (máx. 100 MB) + `codec` (`vp8`, `vp9`, `h265` o `av1`) + `bitrate` en kb/s (50..8000, por defecto 500) | WebM (Opus); H.265, en MP4 (AAC) |
+| `POST /video/ladder` | Encoding ladder: el vídeo en 1080p, 720p, 480p y 360p (H.264, un fotograma I cada 2 s), sin ampliar nunca. Tiene que codificarse en < 300 s | vídeo (máx. 100 MB) | ZIP con los MP4 y `ladder.json` |
 
 La documentación interactiva (Swagger) está en **http://localhost:8000/docs**: desde ahí se puede probar todo sin escribir ningún comando.
 
@@ -295,6 +296,7 @@ Variables de entorno que lee la API (en `docker-compose.yml` ya están puestas):
 | `FFMPEG_MODE` | `local` | `local`: ffmpeg en la misma máquina. `volume`: lo hace el contenedor de FFmpeg |
 | `FFMPEG_SHARED_DIR` | `/data` | Dónde está montado el volumen compartido |
 | `FFMPEG_TIMEOUT` | `30` | Segundos que la API espera al worker antes de dar un 500 |
+| `FFMPEG_TIMEOUT_LARGO` | `300` | Lo mismo, para los trabajos largos (`/video/convert` y `/video/ladder`) |
 | `MAX_UPLOAD_BYTES` | `20971520` (20 MB) | Tamaño máximo de una petición (si no, 413) |
 | `MAX_VIDEO_UPLOAD_BYTES` | `104857600` (100 MB) | Tamaño máximo de una petición a `/video/*` (si no, 413). S2 ex5: para que quepa Big Buck Bunny completo (62 MB) |
 | `MAX_IMAGE_PIXELS` | `4194304` (2048x2048) | Píxeles máximos de una imagen (si no, 413) |

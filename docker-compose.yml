@@ -64,11 +64,14 @@ services:
     #   FFMPEG_SHARED_DIR=/data -> dónde está montado el volumen.
     #   FFMPEG_TIMEOUT=30       -> segundos que se espera al worker antes
     #                              de dar un 500 "el worker no responde".
+    #   FFMPEG_TIMEOUT_LARGO=300 -> lo mismo para los trabajos largos (P2:
+    #                              /video/convert y /video/ladder).
     # Los valores van entre comillas para que YAML los pase como texto.
     environment:
       FFMPEG_MODE: "volume"
       FFMPEG_SHARED_DIR: "/data"
       FFMPEG_TIMEOUT: "30"
+      FFMPEG_TIMEOUT_LARGO: "300"
     # Volumen con nombre "shared-data" montado en /data. MISMA ruta que en
     # el servicio ffmpeg: una ruta que escribe la API
     # (/data/work/req-XXXX/entrada) vale tal cual en el otro contenedor.
@@ -167,10 +170,11 @@ services:
     # "USER 1000:1000".
     # Sin "init: true": worker.sh maneja SIGTERM con "trap" y espera a sus
     # propios hijos (wait), así que no hace falta un init (tini) delante.
-    # Ejercicio 10: límites de recursos (ver los de la API). ffmpeg con una
-    # imagen de 4 megapíxeles como mucho gasta muy poco.
-    mem_limit: 512m
-    cpus: 1.0
+    # Ejercicio 10: límites de recursos (ver los de la API). En la P1 y el S2
+    # bastaban 512 MB y 1 CPU. P2, ex4: una ladder de 1080p codifica cuatro
+    # versiones a la vez y midió 1,3 GB; con 1 CPU tardaba el doble.
+    mem_limit: 2g
+    cpus: 2.0
     restart: unless-stopped
     # Ejercicio 9: el mismo endurecimiento que la API (ver arriba).
     # worker.sh solo escribe en /data (la cola y las imágenes) y en /tmp

@@ -78,7 +78,7 @@ datos = json.loads(salida)
 
 **Límites (cambiarlos es una decisión: mide, propón y pregunta):**
 
-- 30 s de espera al worker (`FFMPEG_TIMEOUT`), un trabajo a la vez, y 512 MB y 1 CPU para el contenedor de FFmpeg. **En la P2 se quedan cortos**: codificar en AV1 o una ladder entera puede pasar de 30 s. Si el worker tarda más, la API da 500 pero el worker sigue con el trabajo abandonado.
+- 30 s de espera al worker (`FFMPEG_TIMEOUT`), o 300 s (`FFMPEG_TIMEOUT_LARGO`) si se llama con `run_ffmpeg(..., largo=True)`. Un trabajo a la vez, y 2 GB y 2 CPU para el contenedor de FFmpeg (desde el ex4 de la P2; antes, 512 MB y 1 CPU). Si el worker tarda más, la API da 500 pero el worker sigue con el trabajo abandonado.
 - **Tamaño de subida (resuelto en el ex5 del S2):** 20 MB para todo (`MAX_UPLOAD_BYTES`) salvo las rutas `/video/`, que tienen 100 MB (`MAX_VIDEO_UPLOAD_BYTES`), ambos en `app/limites.py`. Por qué: el ex5 recorta Big Buck Bunny completo (62 MB); las imágenes no necesitan más y subir el límite general solo abriría la puerta a abusos. El middleware elige el límite por la ruta (`scope["path"]`), que se sabe antes de leer el cuerpo, así que sigue cortando con 413 sin leer de más. Coste: la API guarda el vídeo 2-3 veces en memoria por petición (~1,2 GB con 4 a la vez, dentro de los 2,5 GB del contenedor).
 
 ## 4. Convenciones de código

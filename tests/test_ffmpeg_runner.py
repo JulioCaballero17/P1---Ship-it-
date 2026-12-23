@@ -165,6 +165,27 @@ KWARGS_SUBPROCESS = {"capture_output": True, "text": True,
                      "encoding": "utf-8", "errors": "replace"}
 
 
+def test_timeout_largo_es_otra_variable(monkeypatch):
+    """Los trabajos largos esperan FFMPEG_TIMEOUT_LARGO (300 s si no se
+    dice) y no les afecta FFMPEG_TIMEOUT."""
+    monkeypatch.setenv("FFMPEG_TIMEOUT", "2")
+    assert get_timeout(largo=True) == 300.0
+    monkeypatch.setenv("FFMPEG_TIMEOUT_LARGO", "600")
+    assert (get_timeout(), get_timeout(largo=True)) == (2.0, 600.0)
+    monkeypatch.setenv("FFMPEG_TIMEOUT_LARGO", "nada")
+    with pytest.raises(ValueError, match="FFMPEG_TIMEOUT_LARGO no válido"):
+        get_timeout(largo=True)
+
+
+def test_run_ffmpeg_largo_usa_el_timeout_largo(tmp_path, monkeypatch):
+    """Sin worker, un trabajo largo espera su propio límite."""
+    monkeypatch.setenv("FFMPEG_MODE", "volume")
+    monkeypatch.setenv("FFMPEG_SHARED_DIR", str(tmp_path))
+    monkeypatch.setenv("FFMPEG_TIMEOUT_LARGO", "0.2")
+    with pytest.raises(FFmpegTimeoutError, match="tras 0.2 s"):
+        run_ffmpeg(ARGS, largo=True)
+
+
 @mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
 def test_local_ejecuta_ffmpeg_con_los_argumentos(mock_run):
     """Ejecuta ["ffmpeg", *args] sin shell y capturando la salida."""

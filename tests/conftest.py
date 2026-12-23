@@ -30,7 +30,8 @@ RAIZ_REPO = Path(__file__).resolve().parent.parent
 # FFmpeg al otro lado del volumen y pueden usarlo de verdad.
 FFMPEG_ENTORNO_ORIGINAL = {
     nombre: os.environ[nombre]
-    for nombre in ("FFMPEG_MODE", "FFMPEG_SHARED_DIR", "FFMPEG_TIMEOUT")
+    for nombre in ("FFMPEG_MODE", "FFMPEG_SHARED_DIR", "FFMPEG_TIMEOUT",
+                   "FFMPEG_TIMEOUT_LARGO")
     if nombre in os.environ
 }
 
@@ -75,7 +76,8 @@ def ffmpeg_en_modo_local(monkeypatch: pytest.MonkeyPatch) -> None:
     lo deshace todo al acabar cada test.
     Fuente: https://docs.pytest.org/en/stable/how-to/monkeypatch.html
     """
-    for nombre in ("FFMPEG_MODE", "FFMPEG_SHARED_DIR", "FFMPEG_TIMEOUT"):
+    for nombre in ("FFMPEG_MODE", "FFMPEG_SHARED_DIR", "FFMPEG_TIMEOUT",
+                   "FFMPEG_TIMEOUT_LARGO"):
         monkeypatch.delenv(nombre, raising=False)
 
 
