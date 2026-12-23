@@ -4038,6 +4038,8 @@ He revisado el trabajo del agente trabajador sin fiarme de su resumen:
 
 ### Qué tuve que arreglar a mano
 
+- El párrafo de explicación se iba a escribir sin IA. Al final el borrador lo hizo la IA (Claude) y lo modificó Alex. Está en [`S2/ex9/README.md`](S2/ex9/README.md#explicación).
+
 ### Cómo lo he verificado
 
 ```text

@@ -9,7 +9,7 @@
 | Endpoints | `POST /video/gop` y `POST /video/gop-encode` · [`app/routers/video.py`](../../app/routers/video.py) · [`services/video_gop.py`](../../services/video_gop.py) |
 | Tests | [`test_video_gop.py`](../../tests/test_video_gop.py) · [`test_api_video_gop.py`](../../tests/test_api_video_gop.py) |
 | JSON | [`original`](original.json) · [`g12_bf0`](g12_bf0.json) · [`g12_bf2`](g12_bf2.json) · [`g48_bf2`](g48_bf2.json) · [`g250_bf3`](g250_bf3.json) |
-| Párrafo propio, sin IA | [explicación](#explicación-sin-ia) |
+| Párrafo de explicación | [explicación](#explicación) |
 | Prompt, revisión y verificación | [PROMPTS.md, ejercicio 9 del S2](../../PROMPTS.md#ejercicio-9--explorador-de-gop) |
 | Log del agente | [`ex9_gop.md`](../../agent_logs/ex9_gop.md) |
 
@@ -70,6 +70,17 @@ Tiempos en Docker (worker con 1 CPU): `/video/gop-encode` 2,3–3,1 s por
 combinación; `/video/gop` 0,6 s. `/video/gop` con `media/bbb.mp4` entero
 (10 min, 14 315 fotogramas): HTTP 200 en 1,7 s, JSON de ~1 MB.
 
-## Explicación (sin IA)
+## Explicación
 
-_PENDIENTE: este párrafo lo escribe Alex, sin IA._
+Lo primero que se ve es que los I son los que más pesan (unos 11 800 bytes
+de media con g=12, bf=2), después van los P (unos 860) y los B son los más
+pequeños (unos 220). Es lógico porque un I guarda la imagen entera, un P solo lo
+que cambia respecto a un fotograma anterior y un B puede fijarse en el
+anterior y en el siguiente. Al permitir B (de bf=0 a bf=2, con g=12),
+casi la mitad de los P pasan a ser B y el vídeo baja un 5 %. Pero lo que más
+ahorra es alargar el GOP: de g=12 a g=48 pasamos de 40 I a 10 y el vídeo
+baja un 29 %. Con g=250, bf=3 es cuando menos ocupa, pero solo hay 2 I en
+20 segundos: para saltar a un punto hay que decodificar desde el I anterior,
+y un error puede arrastrarse hasta el siguiente I. También vemos que bf es
+un máximo: en algunos trozos el encoder casi no usa B.
+
