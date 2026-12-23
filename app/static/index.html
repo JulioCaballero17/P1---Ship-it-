@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monster API</title>
+<link rel="stylesheet" href="/static/estilo.css">
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js" integrity="sha384-OYXwUsBNRex9vwWB4Qxhv5BJQXmysScivKT6Q/AC3xiCOcczxtUcVMrTZ4DbM7M2" crossorigin="anonymous" defer></script>
+<script src="/static/player.js" defer></script>
+<script src="/static/web.js" defer></script>
+</head>
+<body>
+<main class="rack">
+  <header class="cabecera">
+    <h1>Monster API</h1>
+    <p>Mete un vídeo, elige cómo sale y míralo aquí mismo.</p>
+  </header>
+
+  <form id="formulario">
+    <section class="modulo" aria-labelledby="t-entrada">
+      <h2 id="t-entrada">Entrada</h2>
+      <label class="bandeja" id="bandeja">
+        <input type="file" id="archivo" accept="video/*,.mkv">
+        <video class="miniatura" id="miniatura" muted playsinline aria-hidden="true"></video>
+        <div>
+          <strong id="nombre">Suelta un vídeo aquí o haz clic para elegirlo</strong>
+          <span id="ficha">MP4, MKV, MOV o WebM, hasta 100 MB</span>
+        </div>
+      </label>
+    </section>
+
+    <section class="modulo" aria-labelledby="t-proceso">
+      <h2 id="t-proceso">Proceso</h2>
+      <fieldset class="teclas" id="teclas">
+        <legend>Un códec para tener un archivo, o la ladder para verlo en streaming</legend>
+      </fieldset>
+      <p class="explica" id="explica"></p>
+      <div class="mandos">
+        <div class="fader" id="fader">
+          <label for="bitrate">Bitrate <output id="kbps" for="bitrate"></output></label>
+          <input type="range" id="bitrate" min="0" max="1000" step="1">
+        </div>
+        <ul class="escalones" id="escalones" hidden>
+          <li><b>1080p</b> a 4000 kb/s</li><li><b>720p</b> a 1800 kb/s</li>
+          <li><b>480p</b> a 800 kb/s</li><li><b>360p</b> a 350 kb/s</li>
+        </ul>
+        <button class="boton" id="convertir" disabled>Convertir</button>
+      </div>
+    </section>
+  </form>
+
+  <section class="modulo" aria-labelledby="t-salida">
+    <h2 id="t-salida">Salida</h2>
+    <div class="pantalla-vfd" id="pantalla">
+      <div class="cifra" aria-hidden="true"><span id="cifra">0</span></div>
+      <div role="status">
+        <p class="mensaje" id="mensaje">Esperando un vídeo</p>
+        <p class="detalle" id="detalle"></p>
+      </div>
+      <div class="vumetro" id="vumetro" role="progressbar" aria-label="Progreso" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+    </div>
+    <div class="resultado" id="resultado" hidden></div>
+  </section>
+</main>
+</body>
+</html>

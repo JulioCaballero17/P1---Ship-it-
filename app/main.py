@@ -24,9 +24,10 @@ Fuentes:
 """
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from app.limites import LimiteCuerpo
-from app.routers import battle, color, image, jpeg, stream, video
+from app.routers import battle, color, image, jobs, jpeg, stream, video
 
 # Instancia principal de la aplicación. uvicorn busca esta variable
 # cuando le decimos "app.main:app" (paquete app -> módulo main -> variable
@@ -86,3 +87,6 @@ app.include_router(battle.router)
 app.include_router(video.router)
 # P2, ex5: streams HLS y reproductor.
 app.include_router(stream.router)
+# P2, ex6: trabajos en segundo plano y la web (GET / está en stream.py).
+app.include_router(jobs.router)
+app.mount("/static", StaticFiles(directory=stream.ESTATICOS), name="static")

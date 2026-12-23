@@ -1,5 +1,7 @@
-"""Router de streaming (P2, ex5): sirve los streams HLS y el reproductor.
+"""Router de streaming (P2, ex5): sirve los streams HLS, el reproductor y
+la web (ex6).
 
+- ``GET /``: la web (``app/static/index.html``).
 - ``GET /streams``: ids de los streams guardados.
 - ``GET /streams/{id}/{ruta}``: playlists (``.m3u8``) y trozos (``.ts``).
 - ``GET /player``: página con el reproductor (``app/static/player.html``).
@@ -71,6 +73,12 @@ def stream_file_endpoint(
     datos = archivo.read_bytes()
     return StreamingResponse(_despacio(datos, kbps), media_type=mime,
                              headers={"Content-Length": str(len(datos))})
+
+
+@router.get("/", response_class=FileResponse, include_in_schema=False)
+def web_endpoint() -> FileResponse:
+    """La web: subir un vídeo, convertirlo y verlo."""
+    return FileResponse(ESTATICOS / "index.html", media_type="text/html")
 
 
 @router.get("/player", response_class=FileResponse)

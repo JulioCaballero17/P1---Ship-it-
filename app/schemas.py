@@ -424,6 +424,8 @@ class RenditionOut(BaseModel):
     height: int = Field(description="Alto en píxeles.", examples=[720])
     target_kbps: int = Field(description="Bitrate pedido, en kb/s.",
                              examples=[1800])
+    size_bytes: int = Field(description="Lo que ocupan todos sus trozos.",
+                            examples=[5_600_000])
 
 
 class StreamOut(BaseModel):
@@ -435,3 +437,42 @@ class StreamOut(BaseModel):
     player_url: str = Field(description="Ruta del reproductor.")
     renditions: list[RenditionOut] = Field(
         description="Versiones, de mayor a menor.")
+
+
+# --- Trabajos en segundo plano (P2, ex6) -------------------------------------
+
+class JobOutput(str, Enum):
+    """Qué se le puede pedir a ``POST /video/jobs``: un códec de
+    ``/video/convert`` o la ladder en streaming de ``/video/hls``."""
+
+    VP8 = "vp8"
+    VP9 = "vp9"
+    H265 = "h265"
+    AV1 = "av1"
+    LADDER = "ladder"
+
+
+class JobResultOut(BaseModel):
+    """Lo que ha salido de un trabajo."""
+
+    url: str = Field(description="El vídeo convertido o, con la ladder, la "
+                                 "playlist maestra.")
+    media_type: str = Field(description="Tipo MIME de ``url``.",
+                            examples=["video/webm"])
+    size_bytes: int = Field(description="Tamaño (de todas las versiones).")
+    stream_id: str | None = Field(default=None,
+                                  description="Id del stream (ladder).")
+    renditions: list[RenditionOut] = Field(
+        default=[], description="Versiones de la ladder.")
+
+
+class JobOut(BaseModel):
+    """Estado de un trabajo."""
+
+    id: str
+    status: str = Field(description="queued, running, done o error.",
+                        examples=["running"])
+    progress: float = Field(description="De 0 a 100.", examples=[42.5])
+    elapsed_s: float = Field(description="Segundos trabajando.")
+    error: str | None = Field(default=None, description="Qué ha fallado.")
+    result: JobResultOut | None = None

@@ -1,0 +1,179 @@
+/* Monster API: un rack de estudio. Placas de aluminio anodizado, teclas
+   claras y una pantalla de fósforo que es lo único que brilla.
+   Fuentes (OFL): Saira Semi Condensed y DSEG7 Classic. */
+@font-face { font-family: Saira; font-weight: 400; src: url(fuentes/saira-semi-condensed-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: Saira; font-weight: 600; src: url(fuentes/saira-semi-condensed-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: DSEG7; font-weight: 700; src: url(fuentes/DSEG7Classic-Bold.woff2) format("woff2"); }
+
+:root {
+  --sala: #16131f;        /* la habitación */
+  --placa: #37324a;       /* frontal del equipo */
+  --placa-canto: #4c4663;
+  --hueco: #1d1929;       /* rebajes en la placa */
+  --tecla: #d9d4e6;
+  --tinta: #1b1726;       /* texto sobre las teclas */
+  --rotulo: #efecf7;      /* texto sobre la placa */
+  --rotulo-2: #bdb6d1;
+  --pantalla: #071416;
+  --fosforo: #86f2e4;
+  --fosforo-off: #14363a;
+  --led: #ff6a55;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--sala); color: var(--rotulo);
+  font: 400 1.0625rem/1.45 Saira, "Segoe UI", system-ui, sans-serif;
+}
+a { color: var(--fosforo); }
+:focus-visible { outline: 3px solid var(--fosforo); outline-offset: 3px; }
+h1, h2, p { margin: 0; }
+
+.rack { max-width: 1080px; margin: 0 auto; padding: 28px 20px 64px; }
+.cabecera { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 20px; margin: 0 6px 20px; }
+.cabecera h1 { font-size: 2rem; font-weight: 600; line-height: 1.1; }
+.cabecera p { color: var(--rotulo-2); }
+
+/* Un módulo del rack: orejas con tornillos a los lados. */
+.modulo {
+  position: relative; padding: 20px 48px 24px; margin-bottom: 6px; border-radius: 4px;
+  background: linear-gradient(var(--placa-canto), var(--placa) 3px);
+  box-shadow: inset 0 -2px 0 #28243a;
+}
+.modulo::before, .modulo::after {
+  content: ""; position: absolute; top: 18px; bottom: 18px; width: 14px;
+  background:
+    radial-gradient(circle, #16131f 0 2.5px, #8e87a6 3px 6px, transparent 6.5px) top / 14px 14px no-repeat,
+    radial-gradient(circle, #16131f 0 2.5px, #8e87a6 3px 6px, transparent 6.5px) bottom / 14px 14px no-repeat;
+}
+.modulo::before { left: 16px; }
+.modulo::after { right: 16px; }
+.modulo > h2 { font-size: 1.25rem; font-weight: 600; margin-bottom: 14px; }
+
+/* Entrada */
+.bandeja {
+  display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; align-items: center;
+  padding: 14px; border-radius: 6px; background: var(--hueco); border: 2px dashed #5f587a; cursor: pointer;
+}
+.bandeja:hover, .bandeja.encima { border-color: var(--fosforo); }
+.bandeja:focus-within { outline: 3px solid var(--fosforo); outline-offset: 3px; }
+.bandeja input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.bandeja .miniatura { width: 200px; aspect-ratio: 16 / 9; background: #0f0c17; border-radius: 3px; object-fit: contain; display: block; }
+.bandeja strong { font-weight: 600; font-size: 1.2rem; overflow-wrap: anywhere; }
+.bandeja span { display: block; color: var(--rotulo-2); }
+
+/* Proceso */
+.teclas { display: flex; flex-wrap: wrap; gap: 8px; border: 0; margin: 0; padding: 0; }
+.teclas legend { float: left; width: 100%; padding: 0; margin-bottom: 8px; color: var(--rotulo-2); }
+.tecla { position: relative; cursor: pointer; }
+.tecla input { position: absolute; inset: 0; opacity: 0; cursor: pointer; margin: 0; }
+.tecla span, .boton {
+  display: block; min-width: 92px; padding: 24px 16px 10px; border-radius: 4px; text-align: center;
+  background: var(--tecla); color: var(--tinta); font-weight: 600;
+  box-shadow: 0 4px 0 #8f88a6, 0 6px 10px rgba(10, 8, 18, .45);
+}
+.tecla span::before {   /* el LED de la tecla */
+  content: ""; position: absolute; top: 11px; left: 50%; width: 22px; height: 5px; margin-left: -11px;
+  border-radius: 3px; background: #a59eb9;
+}
+.tecla input:checked + span { transform: translateY(3px); box-shadow: 0 1px 0 #8f88a6; }
+.tecla input:checked + span::before { background: var(--led); }
+.tecla input:focus-visible + span { outline: 3px solid var(--fosforo); outline-offset: 3px; }
+.explica { margin: 16px 0 18px; max-width: 62ch; min-height: 2.9em; color: var(--rotulo); }
+
+.mandos { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 32px; align-items: end; }
+.fader label { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 6px; }
+.fader output { font-weight: 600; font-variant-numeric: tabular-nums; }
+.fader input { width: 100%; height: 40px; margin: 0; background: none; appearance: none; cursor: pointer; }
+.fader input::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: var(--hueco); }
+.fader input::-moz-range-track { height: 8px; border-radius: 4px; background: var(--hueco); }
+.fader input::-webkit-slider-thumb {
+  appearance: none; width: 22px; height: 38px; margin-top: -15px; border-radius: 3px;
+  background: linear-gradient(90deg, transparent 9px, var(--tinta) 9px 13px, transparent 13px), var(--tecla);
+}
+.fader input::-moz-range-thumb {
+  width: 22px; height: 38px; border: 0; border-radius: 3px;
+  background: linear-gradient(90deg, transparent 9px, var(--tinta) 9px 13px, transparent 13px), var(--tecla);
+}
+.escalones { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 0; padding: 0; list-style: none; color: var(--rotulo-2); }
+.escalones b { color: var(--rotulo); font-weight: 600; }
+.boton {
+  font: inherit; font-weight: 600; font-size: 1.2rem; min-width: 190px; padding: 14px 24px;
+  border: 0; cursor: pointer; text-decoration: none;
+}
+.boton:active { transform: translateY(3px); box-shadow: 0 1px 0 #8f88a6; }
+.boton:disabled { background: #6d6685; color: #221d30; box-shadow: 0 4px 0 #4c4663; cursor: not-allowed; }
+.boton.chico { font-size: 1rem; min-width: 0; padding: 9px 18px; }
+
+/* Salida: la pantalla de fósforo */
+.pantalla-vfd {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 28px; align-items: center;
+  padding: 20px 24px; border-radius: 6px; background: var(--pantalla); color: var(--fosforo);
+  box-shadow: inset 0 0 0 3px #0f0c17, inset 0 3px 14px #000;
+}
+.cifra { position: relative; font: 700 3.4rem/1 DSEG7, monospace; }
+.cifra::before { content: "888"; color: var(--fosforo-off); opacity: .55; }
+.cifra span { position: absolute; right: 0; top: 0; }
+.mensaje { font-size: 1.35rem; overflow-wrap: anywhere; }
+.detalle { min-height: 1.45em; opacity: .8; }
+.vumetro { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(48, 1fr); gap: 3px; height: 26px; }
+.vumetro i { background: var(--fosforo-off); border-radius: 1px; }
+.vumetro i.on { background: var(--fosforo); }
+.pantalla-vfd.mal { --fosforo: #ff9a88; --fosforo-off: #3a1a17; }
+
+.resultado { margin-top: 22px; display: grid; gap: 18px; }
+.resultado > video { width: 100%; max-height: 62vh; background: #0f0c17; border-radius: 4px; }
+.acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; }
+.comparacion { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 14px; align-items: center; margin: 0; }
+.comparacion dt { color: var(--rotulo-2); }
+.comparacion .barra { margin: 0; height: 14px; background: var(--hueco); border-radius: 2px; }
+.comparacion .barra i { display: block; height: 100%; min-width: 3px; border-radius: 2px; background: var(--rotulo-2); }
+.comparacion .barra.nuevo i { background: var(--fosforo); }
+.comparacion dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.aviso { color: #ffc2b7; }
+
+/* Reproductor adaptativo (player.js) */
+.rejilla { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 22px; align-items: start; }
+.principal { min-width: 0; }
+.visor { position: relative; }
+.visor video { width: 100%; aspect-ratio: 16 / 9; background: #0f0c17; border-radius: 4px; display: block; }
+.ahora {
+  position: absolute; top: 12px; left: 12px; padding: 2px 14px; border-radius: 4px;
+  background: var(--pantalla); color: var(--fosforo); font-size: 1.9rem; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.datos { display: flex; flex-wrap: wrap; gap: 2px 26px; margin: 12px 0 16px; color: var(--rotulo-2); }
+.datos b { color: var(--rotulo); font-weight: 600; font-variant-numeric: tabular-nums; }
+.lateral { display: grid; gap: 18px; }
+.lateral h3, .principal h3 { margin: 0 0 8px; font-size: 1rem; font-weight: 600; }
+.botones { display: grid; gap: 5px; }
+.botones button {
+  font: inherit; text-align: left; padding: 5px 12px 5px 30px; border: 0; border-radius: 3px; cursor: pointer; position: relative;
+  background: var(--tecla); color: var(--tinta);
+}
+.botones button::before { content: ""; position: absolute; left: 12px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: #a59eb9; }
+.botones button[aria-pressed="true"] { font-weight: 600; }
+.botones button[aria-pressed="true"]::before { background: var(--led); }
+.mapa { overflow-x: auto; padding: 14px; border-radius: 6px; background: var(--pantalla); color: var(--fosforo); }
+.trozos { display: grid; gap: 3px; min-width: 480px; }
+.trozos .nombre { padding-right: 10px; line-height: 20px; }
+.trozo { height: 20px; border-radius: 1px; background: var(--fosforo-off); }
+.trozo.bajado { background: #3f9d95; }
+.trozo.viendo { background: #e6fffb; }
+.nota { margin-top: 8px; color: var(--rotulo-2); }
+.registro { list-style: none; margin: 0; padding: 0; max-height: 170px; overflow-y: auto; font-variant-numeric: tabular-nums; }
+.registro li { padding: 2px 0; }
+
+@media (max-width: 860px) { .rejilla { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  .rack { padding: 20px 10px 48px; }
+  .modulo { padding: 18px 16px 22px; }
+  .modulo::before, .modulo::after { display: none; }
+  .bandeja, .mandos { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .bandeja .miniatura { width: 100%; }
+  .tecla { flex: 1 1 28%; }
+  .tecla span { min-width: 0; padding-inline: 6px; }
+  .boton { width: 100%; }
+  .cifra { font-size: 2.5rem; }
+  .pantalla-vfd { padding: 16px; gap: 10px 18px; }
+  .vumetro { gap: 2px; }
+}
