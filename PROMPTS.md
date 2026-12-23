@@ -2088,6 +2088,12 @@ Capturas en `screenshots/p1/ex10_tests.png`, `ex10_ataques.png` y
 > [`agent_logs/s2_orquestador.md`](agent_logs/s2_orquestador.md).
 > Después, Julio revisó todo y escribió *Qué tuve que arreglar a mano*.
 
+> **Dónde está ahora cada cosa.** La entrega se ordenó después en
+> [`S2/`](S2/README.md), una carpeta por ejercicio. Las rutas que salen
+> abajo son las de cuando se hizo cada ejercicio: `S2_RESULTS.md`
+> (sección N) es ahora `S2/exN/README.md`, y `screenshots/s2/exN_*`,
+> `results/s2/exN/` y `EX1_COMPARISON.md` están en su `S2/exN/`.
+
 ## Ejercicio 1 – Dar contexto a la IA
 
 ### Prompt
@@ -4091,11 +4097,11 @@ el prado con los árboles de BBB, se ven bien, sin artefactos visibles a 320x180
 
 > Pick one endpoint and generate it with 2 different AIs (ChatGPT, Claude, Gemini…). Compare: does it work? Lines of code? Tests passing? Time spent fixing it? Deliver: comparison table + your verdict
 
-La tabla y el veredicto están en `S2_RESULTS.md` (sección *Ejercicio 10 – Prompt battle*). Las dos IAs son **Claude Opus** y **Claude Haiku**, lanzadas como agentes autónomos con el mismo prompt sobre dos copias del repo sin historial, en el estado tras el ex5 (`0c9ade5`).
+La tabla y el veredicto están en [`S2/ex10/README.md`](S2/ex10/README.md). Las dos IAs son **Claude Opus** y **Claude Haiku**, lanzadas como agentes autónomos con el mismo prompt sobre dos copias del repo sin historial, en el estado tras el ex5 (`0c9ade5`).
 
 ### Prompt
 
-El mismo para los dos modelos; solo cambia `{DIR}` (`/home/claude/battle/opus` o `/home/claude/battle/haiku`). También está en `results/s2/ex10/prompt.md`.
+El mismo para los dos modelos; solo cambia `{DIR}` (`/home/claude/battle/opus` o `/home/claude/battle/haiku`). También está en `S2/ex10/prompt.md`.
 
 ~~~~markdown
 # S2 "MPEG-4 Lab" – Prompt battle: genera el endpoint POST /video/tracks
@@ -4151,18 +4157,18 @@ Al terminar, responde con: (1) qué has hecho y la lista de commits, (2) la sali
   - Añade los esquemas `TrackOut` y `VideoTracksOut`.
   - Escribe 27 tests y un helper `generar_video_multipista`.
   - El título lo lee de `title` o, si no hay, de `name`. Un archivo sin vídeo da 400.
-  - Código: `results/s2/ex10/opus.patch`.
+  - Código: `S2/ex10/opus.patch`.
 - **Haiku** (3 min 4 s, 3 commits; log en `agent_logs/ex10_haiku.md`):
   - Crea `services/video_tracks.py` (`probe_streams`, `summarize_tracks`, `get_tracks`), reutilizando `a_int` y `texto` de `video_info` (también en un `refactor:`).
   - El endpoint copia el flujo de lectura y errores de `/video/info` en lugar de compartirlo.
   - Escribe 29 tests.
   - El título lo lee solo de `title`. Un WAV da 200 con 1 pista de audio.
-  - Código: `results/s2/ex10/haiku.patch`.
+  - Código: `S2/ex10/haiku.patch`.
 
 ### Qué tuve que arreglar a mano
 
 - Nada en ninguno de los dos: los dos pasan sus tests, flake8 y los 8 tests ocultos tal cual los entregaron.
-- No he mezclado ninguna de las dos versiones con el repo: el `/video/tracks` que se entrega sigue siendo el del ex6. Las dos implementaciones están como patch en `results/s2/ex10/` por si se quieren aplicar sobre `0c9ade5` (`git am`).
+- No he mezclado ninguna de las dos versiones con el repo: el `/video/tracks` que se entrega sigue siendo el del ex6. Las dos implementaciones están como patch en `S2/ex10/` por si se quieren aplicar sobre `0c9ade5` (`git am`).
 - El prompt fija el contrato JSON exacto (nombres de los campos), para poder pasar los mismos tests ocultos a los dos. Por eso salen tan parecidos; lo comento en el veredicto.
 
 ### Cómo lo he verificado

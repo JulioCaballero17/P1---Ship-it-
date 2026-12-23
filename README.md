@@ -9,6 +9,8 @@ Son dos contenedores que se levantan juntos con `docker compose`:
 
 Se comunican por un volumen compartido, no por la red. Abajo está el diagrama.
 
+La entrega del S2 (MPEG-4 Lab), ejercicio por ejercicio, está en [`S2/`](S2/README.md).
+
 ## Endpoints
 
 | Método y ruta | Qué hace | Entrada | Salida |
