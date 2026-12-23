@@ -4099,11 +4099,11 @@ el prado con los árboles de BBB, se ven bien, sin artefactos visibles a 320x180
 
 > Pick one endpoint and generate it with 2 different AIs (ChatGPT, Claude, Gemini…). Compare: does it work? Lines of code? Tests passing? Time spent fixing it? Deliver: comparison table + your verdict
 
-La tabla y el veredicto están en [`S2/ex10/README.md`](S2/ex10/README.md). Las dos IAs son **Claude Opus** y **Claude Haiku**, lanzadas como agentes autónomos con el mismo prompt sobre dos copias del repo sin historial, en el estado tras el ex5 (`0c9ade5`).
+La tabla y el veredicto están en [`S2/ex10/README.md`](S2/ex10/README.md). Las IAs son **Gemini** (Helium High) y **Claude Opus**, con **Claude Haiku** como tercera referencia. Se lanzaron como agentes autónomos con el mismo prompt sobre copias del repo sin historial, en el estado tras el ex5 (`0c9ade5`). La primera versión solo comparaba Opus y Haiku; Gemini se añadió después para tener IAs de dos empresas.
 
 ### Prompt
 
-El mismo para los dos modelos; solo cambia `{DIR}` (`/home/claude/battle/opus` o `/home/claude/battle/haiku`). También está en `S2/ex10/prompt.md`.
+El mismo para los tres modelos; solo cambia `{DIR}`, la carpeta de cada uno. También está en `S2/ex10/prompt.md`.
 
 ~~~~markdown
 # S2 "MPEG-4 Lab" – Prompt battle: genera el endpoint POST /video/tracks
@@ -4153,6 +4153,13 @@ Al terminar, responde con: (1) qué has hecho y la lista de commits, (2) la sali
 
 ### Qué hizo la IA
 
+- **Gemini** (9 min 40 s, 4 commits; resumen en `agent_logs/ex10_gemini.md`):
+  - Crea `services/video_tracks.py`, reutilizando `probe()`, `a_int` y `texto` de `video_info`. Añade a `probe()` la opción `show_format`.
+  - El endpoint copia el flujo de lectura y errores de `/video/info`.
+  - Escribe 22 tests y un helper `generar_video_multipista`.
+  - El título lo lee de `title` o, si no hay, de `name`. Un WAV da 200 con 1 pista de audio.
+  - No tenía `pytest` ni `flake8` y avisó de que no había podido ejecutarlos.
+  - Código: `S2/ex10/gemini.patch`.
 - **Opus** (4 min 49 s, 4 commits; log en `agent_logs/ex10_opus.md`):
   - Crea `services/video_tracks.py`, reutilizando `probe()`, `a_int` y `texto` de `video_info` (las hace públicas en un `refactor:`).
   - Saca el flujo de `/video/info` a `_leer_con_ffprobe`, en otro `refactor:`, y lo reutiliza en `/video/tracks`.
@@ -4169,9 +4176,9 @@ Al terminar, responde con: (1) qué has hecho y la lista de commits, (2) la sali
 
 ### Qué tuve que arreglar a mano
 
-- Nada en ninguno de los dos: los dos pasan sus tests, flake8 y los 8 tests ocultos tal cual los entregaron.
-- No he mezclado ninguna de las dos versiones con el repo: el `/video/tracks` que se entrega sigue siendo el del ex6. Las dos implementaciones están como patch en `S2/ex10/` por si se quieren aplicar sobre `0c9ade5` (`git am`).
-- El prompt fija el contrato JSON exacto (nombres de los campos), para poder pasar los mismos tests ocultos a los dos. Por eso salen tan parecidos; lo comento en el veredicto.
+- Nada en ninguno de los tres: pasan sus tests, flake8 y los 8 tests ocultos tal cual los entregaron (con ffmpeg 8.1).
+- No he mezclado ninguna de las tres versiones con el repo: el `/video/tracks` que se entrega sigue siendo el del ex6. Las tres implementaciones están como patch en `S2/ex10/` por si se quieren aplicar sobre `0c9ade5` (`git am`).
+- El prompt fija el contrato JSON exacto (nombres de los campos), para poder pasar los mismos tests ocultos a los tres. Por eso salen tan parecidos; lo comento en el veredicto.
 
 ### Cómo lo he verificado
 
@@ -4200,4 +4207,17 @@ $ curl -F file=@bbb_like_container.mp4 localhost:8077/video/info   -> HTTP 200 e
 # Título como lo da el ffprobe del Mac (tag "name"), con JSON escrito a mano
 opus : "AAC mono"
 haiku: None
+
+# --- Los tres otra vez, con ffmpeg 8.1 (git am de cada patch sobre 0c9ade5) ---
+gemini: codigo +257 -29 · tests +493 · flake8 OK · 503 passed, 1 skipped · propios 22 passed · ocultos 8 passed
+opus  : codigo +320 -54 · tests +430 · flake8 OK · 508 passed, 1 skipped · propios 27 passed · ocultos 8 passed
+haiku : codigo +264 -22 · tests +394 · flake8 OK · 510 passed, 1 skipped · propios 29 passed · ocultos 8 passed
+# Con ffmpeg 6.1: gemini 3 failed, 500 passed (el del ex5 y 2 propios que
+# comprueban el título: ffmpeg 6.1 no lo devuelve)
+
+# Títulos de un MP4 con 1 vídeo + 3 audios titulados (uvicorn + curl)
+gemini: None, "AAC mono", "MP3 estéreo", "AC3 estéreo"
+opus  : None, "AAC mono", "MP3 estéreo", "AC3 estéreo"
+haiku : None, None, None, None
+# WAV: gemini HTTP 200 total 1 · opus HTTP 400 · haiku HTTP 200 total 1
 ```

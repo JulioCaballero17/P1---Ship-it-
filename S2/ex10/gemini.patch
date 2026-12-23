@@ -1,0 +1,969 @@
+From ecaf54ea72de0b3b9b8657ffb248d1dfd7ea9aa9 Mon Sep 17 00:00:00 2001
+From: alexcarrascal99 <alex.carrasc@gmail.com>
+Date: Wed, 23 Dec 2026 09:58:28 +0100
+Subject: [PATCH 1/4] refactor(services): expose helpers and show_format flag
+ in video_info
+
+---
+ services/video_info.py | 59 +++++++++++++++++++++++-------------------
+ 1 file changed, 33 insertions(+), 26 deletions(-)
+
+diff --git a/services/video_info.py b/services/video_info.py
+index 1bd3197..d30d4a7 100644
+--- a/services/video_info.py
++++ b/services/video_info.py
+@@ -67,14 +67,18 @@ class SinPistaDeVideoError(ValueError):
+     (p. ej. un WAV o un MP3). El router lo convierte en un 400."""
+ 
+ 
+-def probe(input_path: str | Path) -> dict[str, Any]:
++def probe(input_path: str | Path, *,
++          show_format: bool = True) -> dict[str, Any]:
+     """Ejecuta ffprobe y devuelve su JSON tal cual (como dict).
+ 
+     Args:
+         input_path: Ruta del archivo (de ``ffmpeg_work_dir()``).
++        show_format: Si es ``True`` (por defecto) incluye ``-show_format``
++            para obtener también la sección ``"format"``.
+ 
+     Returns:
+-        El JSON de ffprobe con las claves ``"streams"`` y ``"format"``.
++        El JSON de ffprobe con ``"streams"`` (y ``"format"`` si
++        ``show_format`` es ``True``).
+ 
+     Raises:
+         FFmpegError: Si ffprobe no puede leer el archivo (código != 0).
+@@ -85,7 +89,10 @@ def probe(input_path: str | Path) -> dict[str, Any]:
+     args = [
+         "-v", "error",              # solo errores en el stderr
+         "-print_format", "json",    # salida en JSON (alias: -of json)
+-        "-show_format",             # el contenedor: "format": {...}
++    ]
++    if show_format:
++        args.append("-show_format")  # el contenedor: "format": {...}
++    args += [
+         "-show_streams",            # cada pista: "streams": [...]
+         str(input_path),
+     ]
+@@ -94,7 +101,7 @@ def probe(input_path: str | Path) -> dict[str, Any]:
+     return json.loads(salida)
+ 
+ 
+-def _a_int(valor: Any) -> int | None:
++def a_int(valor: Any) -> int | None:
+     """``"656143"`` o ``656143`` -> ``656143``; falta o ``"N/A"`` -> None."""
+     try:
+         return int(valor)
+@@ -129,12 +136,12 @@ def _fps(fraccion: Any) -> float | None:
+     return round(float(valor), DECIMALES_FPS)
+ 
+ 
+-def _texto(valor: Any) -> str | None:
++def texto(valor: Any) -> str | None:
+     """Un texto de ffprobe, o None si falta, está vacío o es ``"N/A"``."""
+     if valor is None:
+         return None
+-    texto = str(valor)
+-    return None if texto in ("", "N/A", "unknown") else texto
++    cadena = str(valor)
++    return None if cadena in ("", "N/A", "unknown") else cadena
+ 
+ 
+ def _primera(streams: list[dict], tipo: str) -> dict | None:
+@@ -168,39 +175,39 @@ def summarize(datos: dict[str, Any]) -> dict[str, Any]:
+                                    "vídeo")
+     audio = _primera(streams, "audio")
+ 
+-    nivel = _a_int(video.get("level"))
++    nivel = a_int(video.get("level"))
+     if nivel == NIVEL_DESCONOCIDO:
+         nivel = None
+ 
+     return {
+         "container": {
+-            "format_name": _texto(formato.get("format_name")),
+-            "format_long_name": _texto(formato.get("format_long_name")),
++            "format_name": texto(formato.get("format_name")),
++            "format_long_name": texto(formato.get("format_long_name")),
+             "duration_s": _a_float(formato.get("duration"),
+                                    DECIMALES_DURACION),
+-            "size_bytes": _a_int(formato.get("size")),
+-            "bit_rate": _a_int(formato.get("bit_rate")),
++            "size_bytes": a_int(formato.get("size")),
++            "bit_rate": a_int(formato.get("bit_rate")),
+             # Si el formato no lo dice, contamos las pistas nosotros.
+-            "nb_streams": _a_int(formato.get("nb_streams", len(streams))),
++            "nb_streams": a_int(formato.get("nb_streams", len(streams))),
+         },
+         "video": {
+-            "codec_name": _texto(video.get("codec_name")),
+-            "codec_long_name": _texto(video.get("codec_long_name")),
+-            "profile": _texto(video.get("profile")),
++            "codec_name": texto(video.get("codec_name")),
++            "codec_long_name": texto(video.get("codec_long_name")),
++            "profile": texto(video.get("profile")),
+             "level": nivel,
+-            "width": _a_int(video.get("width")),
+-            "height": _a_int(video.get("height")),
++            "width": a_int(video.get("width")),
++            "height": a_int(video.get("height")),
+             "fps": _fps(video.get("avg_frame_rate")),
+-            "pix_fmt": _texto(video.get("pix_fmt")),
+-            "bit_rate": _a_int(video.get("bit_rate")),
+-            "nb_frames": _a_int(video.get("nb_frames")),
++            "pix_fmt": texto(video.get("pix_fmt")),
++            "bit_rate": a_int(video.get("bit_rate")),
++            "nb_frames": a_int(video.get("nb_frames")),
+         },
+         "audio": None if audio is None else {
+-            "codec_name": _texto(audio.get("codec_name")),
+-            "sample_rate": _a_int(audio.get("sample_rate")),
+-            "channels": _a_int(audio.get("channels")),
+-            "channel_layout": _texto(audio.get("channel_layout")),
+-            "bit_rate": _a_int(audio.get("bit_rate")),
++            "codec_name": texto(audio.get("codec_name")),
++            "sample_rate": a_int(audio.get("sample_rate")),
++            "channels": a_int(audio.get("channels")),
++            "channel_layout": texto(audio.get("channel_layout")),
++            "bit_rate": a_int(audio.get("bit_rate")),
+         },
+     }
+ 
+-- 
+2.34.1
+
+
+From 47e4ca00ca3d212fa5f07ff20a4f7020cf9a4daf Mon Sep 17 00:00:00 2001
+From: alexcarrascal99 <alex.carrasc@gmail.com>
+Date: Wed, 23 Dec 2026 09:58:28 +0100
+Subject: [PATCH 2/4] feat(services): add video_tracks service using ffprobe
+ -show_streams
+
+---
+ services/video_tracks.py | 115 +++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 115 insertions(+)
+ create mode 100644 services/video_tracks.py
+
+diff --git a/services/video_tracks.py b/services/video_tracks.py
+new file mode 100644
+index 0000000..59df851
+--- /dev/null
++++ b/services/video_tracks.py
+@@ -0,0 +1,115 @@
++"""Conteo y detalle de las pistas de un vídeo/MP4 con ffprobe.
++
++Reutiliza :func:`services.video_info.probe` (con ``show_format=False``)
++para ejecutar (con :func:`services.ffmpeg_runner.run_ffprobe`)::
++
++    ffprobe -v error -print_format json -show_streams <entrada>
++
++y devuelve:
++
++- ``total``: número total de pistas.
++- ``by_type``: diccionario con cuántas pistas hay de cada tipo
++  (``video``, ``audio``, ``subtitle``...), solo los tipos presentes.
++- ``tracks``: lista con los 9 campos fijos por pista (``index``,
++  ``type``, ``codec``, ``codec_long_name``, ``language``, ``title``,
++  ``channels``, ``width``, ``height``). Los que no aplican van a
++  ``None`` (``channels`` solo en audio; ``width`` y ``height`` solo en
++  vídeo).
++
++Sobre los tags de pista:
++
++- ``language``: ``None`` si falta o si es ``"und"`` (indeterminado).
++- ``title``: lee ``tags["title"]``; si no existe, cae a ``tags["name"]``
++  porque en MP4 ffmpeg guarda el título en la caja ``name`` de la pista
++  (ver ``services/video_container.py``).
++
++Este módulo no sabe nada de HTTP: el 400/500 lo decide
++``app/routers/video.py``.
++
++Fuentes:
++    - Documentación de ffprobe (``-print_format``, ``-show_streams``,
++      ``-v error``): https://ffmpeg.org/ffprobe.html
++    - Wiki de FFmpeg, "FFprobe Tips":
++      https://trac.ffmpeg.org/wiki/FFprobeTips
++    - ``collections.Counter``:
++      https://docs.python.org/3/library/collections.html#collections.Counter
++    - Opciones del muxer MP4 (título en la caja ``name``):
++      https://ffmpeg.org/ffmpeg-formats.html#mov_002c-mp4_002c-ismv
++"""
++
++from collections import Counter
++from pathlib import Path
++from typing import Any
++
++from services.video_info import a_int, probe, texto
++
++
++def _extraer_pista(stream: dict[str, Any], posicion: int) -> dict[str, Any]:
++    """Convierte un elemento de ``streams`` de ffprobe al dict de salida."""
++    tipo = texto(stream.get("codec_type")) or "unknown"
++    tags = stream.get("tags") or {}
++
++    idioma = texto(tags.get("language"))
++    if idioma is not None and idioma.lower() == "und":
++        idioma = None
++
++    titulo = texto(tags.get("title"))
++    if titulo is None:
++        # En MP4, ffmpeg guarda el "title" en la caja "name" de la pista.
++        titulo = texto(tags.get("name"))
++
++    indice = a_int(stream.get("index"))
++    if indice is None:
++        indice = posicion
++
++    return {
++        "index": indice,
++        "type": tipo,
++        "codec": texto(stream.get("codec_name")),
++        "codec_long_name": texto(stream.get("codec_long_name")),
++        "language": idioma,
++        "title": titulo,
++        "channels": a_int(stream.get("channels")) if tipo == "audio" else None,
++        "width": a_int(stream.get("width")) if tipo == "video" else None,
++        "height": a_int(stream.get("height")) if tipo == "video" else None,
++    }
++
++
++def summarize_tracks(datos: dict[str, Any]) -> dict[str, Any]:
++    """Resume la lista ``streams`` de ffprobe en el conteo de pistas.
++
++    Función pura (sin ffprobe): se puede probar con un JSON escrito a mano.
++
++    Args:
++        datos: El dict devuelto por :func:`services.video_info.probe`
++            (``{"streams": [...]}``).
++
++    Returns:
++        Un dict con ``total``, ``by_type`` y ``tracks``; la forma exacta
++        es ``VideoTracksOut`` de ``app/schemas.py``.
++    """
++    streams = datos.get("streams") or []
++    tracks = [_extraer_pista(s, i) for i, s in enumerate(streams)]
++    by_type = dict(Counter(pista["type"] for pista in tracks))
++    return {
++        "total": len(tracks),
++        "by_type": by_type,
++        "tracks": tracks,
++    }
++
++
++def get_video_tracks(input_path: str | Path) -> dict[str, Any]:
++    """Ejecuta ffprobe (``-show_streams``) y devuelve el conteo de pistas.
++
++    Args:
++        input_path: Ruta del archivo (de ``ffmpeg_work_dir()``).
++
++    Returns:
++        El dict de :func:`summarize_tracks`.
++
++    Raises:
++        FFmpegError: Si ffprobe no puede leer el archivo.
++        FFmpegTimeoutError: (modo ``volume``) si el worker no responde.
++        FileNotFoundError: (modo ``local``) si ffprobe no está instalado.
++    """
++    return summarize_tracks(probe(input_path, show_format=False))
+-- 
+2.34.1
+
+
+From b93d696c112e6b994a1229d960f1f48945123d2f Mon Sep 17 00:00:00 2001
+From: alexcarrascal99 <alex.carrasc@gmail.com>
+Date: Wed, 23 Dec 2026 09:58:29 +0100
+Subject: [PATCH 3/4] feat(api): add POST /video/tracks endpoint and response
+ schemas
+
+---
+ app/routers/video.py | 57 +++++++++++++++++++++++++++++++++++++++++---
+ app/schemas.py       | 55 ++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 109 insertions(+), 3 deletions(-)
+
+diff --git a/app/routers/video.py b/app/routers/video.py
+index 6449f2c..38d8334 100644
+--- a/app/routers/video.py
++++ b/app/routers/video.py
+@@ -1,6 +1,6 @@
+ """Router de vídeo (S2 – MPEG-4 Lab): ``POST /video/resize`` (ex2),
+-``POST /video/chroma`` (ex3), ``POST /video/info`` (ex4) y
+-``POST /video/bbb-container`` (ex5).
++``POST /video/chroma`` (ex3), ``POST /video/info`` (ex4),
++``POST /video/bbb-container`` (ex5) y ``POST /video/tracks``.
+ 
+ Aquí irán todos los endpoints de vídeo del S2. Igual que ``image.py``, el
+ router no monta comandos de ffmpeg (eso es ``services/video_resize.py`` y
+@@ -18,6 +18,11 @@ que dice ffprobe (``services/video_info.py``). No usa ``check_video``: si
+ ffprobe no puede leer el archivo ya es un 400, y así es UNA sola llamada
+ al worker.
+ 
++``/video/tracks`` devuelve un JSON (``VideoTracksOut``) con el total de
++pistas, cuántas hay de cada tipo y el detalle de cada una
++(``services/video_tracks.py``). Tampoco usa ``check_video``: una sola
++llamada a ffprobe con ``-show_streams``.
++
+ ``/video/bbb-container`` (ex5) devuelve un MP4 con 4 pistas (vídeo copiado
+ + AAC mono + MP3 estéreo + AC3) de 20 s (``services/video_container.py``).
+ Tampoco usa ``check_video``: el service ya mira con ffprobe que haya vídeo
+@@ -69,7 +74,7 @@ from fastapi import (APIRouter, Depends, File, Form, HTTPException,
+ from fastapi.responses import Response
+ 
+ from app.limites import limitar_concurrencia
+-from app.schemas import ChromaMode, VideoInfoOut
++from app.schemas import ChromaMode, VideoInfoOut, VideoTracksOut
+ from services.ffmpeg_runner import (FFmpegError, FFmpegTimeoutError,
+                                     ffmpeg_work_dir)
+ from services.video_chroma import change_video_chroma
+@@ -78,6 +83,7 @@ from services.video_container import (InicioFueraDelVideoError,
+                                       VideoIlegibleError, make_bbb_container)
+ from services.video_info import SinPistaDeVideoError, get_video_info
+ from services.video_resize import check_video, resize_video
++from services.video_tracks import get_video_tracks
+ 
+ # prefix="/video": las rutas quedan como /video/resize y /video/chroma.
+ # tags=["video"]: en /docs salen juntas bajo "video".
+@@ -403,3 +409,48 @@ def bbb_container_endpoint(
+         # Leer DENTRO del "with": al salir, la carpeta se borra.
+         mp4 = salida.read_bytes()
+     return Response(content=mp4, media_type="video/mp4")
++
++
++@router.post("/tracks", response_model=VideoTracksOut)
++def tracks_video_endpoint(
++    file: Annotated[UploadFile, File(description="Vídeo o contenedor MP4 "
++                                                 "del que contar las "
++                                                 "pistas.")],
++) -> dict:
++    """Lee las pistas del archivo con ffprobe y las devuelve en JSON.
++
++    Devuelve el total de pistas, cuántas hay de cada tipo (``by_type``) y
++    la lista ``tracks`` con los 9 campos fijos por pista (los que no
++    aplican van a ``null``).
++
++    Args:
++        file: Archivo subido (como mucho 100 MB).
++
++    Returns:
++        dict: El conteo y detalle, con la forma de ``VideoTracksOut``.
++
++    Raises:
++        HTTPException: 400 si el archivo está vacío o ffprobe no lo puede
++            leer; 500 si ffprobe no está instalado o el worker no responde.
++    """
++    datos = file.file.read()
++    if not datos:
++        raise HTTPException(status_code=400, detail="El archivo está vacío.")
++
++    with ffmpeg_work_dir() as carpeta:
++        # Nombre fijo y sin extensión: ffprobe detecta el formato mirando
++        # el contenido, no el nombre que manda el cliente.
++        entrada = carpeta / "entrada"
++        entrada.write_bytes(datos)
++        try:
++            return get_video_tracks(entrada)
++        except (FFmpegTimeoutError, FileNotFoundError) as error:
++            # Culpa nuestra (worker parado o ffprobe sin instalar) -> 500.
++            # FFmpegTimeoutError va ANTES porque es un FFmpegError.
++            raise _error_500(error, "contar las pistas del vídeo")
++        except FFmpegError:
++            # ffprobe ha fallado leyendo el archivo -> culpa del archivo.
++            raise HTTPException(
++                status_code=400,
++                detail="El archivo no es un vídeo válido o está corrupto.",
++            )
+diff --git a/app/schemas.py b/app/schemas.py
+index b72d094..7a32cc9 100644
+--- a/app/schemas.py
++++ b/app/schemas.py
+@@ -293,3 +293,58 @@ class VideoInfoOut(BaseModel):
+     audio: AudioStreamInfoOut | None = Field(description="La primera "
+                                                          "pista de audio; "
+                                                          "null si no hay.")
++
++
++# --- POST /video/tracks ------------------------------------------------------
++
++class TrackOut(BaseModel):
++    """Una pista (stream) del contenedor devuelta por ``POST /video/tracks``.
++
++    Siempre lleva los 9 campos; los que no aplican al tipo de pista van a
++    ``null`` (``channels`` solo en audio; ``width`` y ``height`` solo en
++    vídeo).
++    """
++
++    index: int = Field(description="Índice de la pista en el contenedor.",
++                       examples=[0])
++    type: str = Field(description="Tipo de pista (video, audio, subtitle...).",
++                      examples=["video"])
++    codec: str | None = Field(description="Nombre corto del códec.",
++                              examples=["h264"])
++    codec_long_name: str | None = Field(
++        description="Nombre largo del códec.",
++        examples=["H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10"],
++    )
++    language: str | None = Field(
++        description="Idioma de la pista (tag language); null si falta o es "
++                    "\"und\".",
++        examples=["spa"],
++    )
++    title: str | None = Field(
++        description="Título de la pista (tag title o caja name en MP4); "
++                    "null si no tiene.",
++        examples=[None],
++    )
++    channels: int | None = Field(
++        description="Número de canales (solo en pistas de audio).",
++        examples=[None],
++    )
++    width: int | None = Field(
++        description="Ancho en píxeles (solo en pistas de vídeo).",
++        examples=[320],
++    )
++    height: int | None = Field(
++        description="Alto en píxeles (solo en pistas de vídeo).",
++        examples=[180],
++    )
++
++
++class VideoTracksOut(BaseModel):
++    """Respuesta de ``POST /video/tracks``: conteo y detalle de pistas."""
++
++    total: int = Field(description="Número total de pistas.", examples=[3])
++    by_type: dict[str, int] = Field(
++        description="Cuántas pistas hay de cada tipo (solo tipos presentes).",
++        examples=[{"video": 1, "audio": 2}],
++    )
++    tracks: list[TrackOut] = Field(description="Lista de pistas en orden.")
+-- 
+2.34.1
+
+
+From 4e9081377b297c2aa24f9824e753c707c3f14d95 Mon Sep 17 00:00:00 2001
+From: alexcarrascal99 <alex.carrasc@gmail.com>
+Date: Wed, 23 Dec 2026 09:58:29 +0100
+Subject: [PATCH 4/4] test: add unit and API tests for video tracks
+
+---
+ tests/helpers.py               |  33 ++++
+ tests/test_api_video_tracks.py | 169 +++++++++++++++++++
+ tests/test_video_tracks.py     | 291 +++++++++++++++++++++++++++++++++
+ 3 files changed, 493 insertions(+)
+ create mode 100644 tests/test_api_video_tracks.py
+ create mode 100644 tests/test_video_tracks.py
+
+diff --git a/tests/helpers.py b/tests/helpers.py
+index b6c3f7f..c50bc24 100644
+--- a/tests/helpers.py
++++ b/tests/helpers.py
+@@ -141,3 +141,36 @@ def bytes_por_pixel(mp4: bytes) -> float:
+                     "-f", "rawvideo", str(crudo)],
+                    context="al sacar un fotograma en crudo")
+         return crudo.stat().st_size / (ancho * alto)
++
++
++def generar_video_multipista(ancho: int = 64, alto: int = 48,
++                             segundos: int = 1) -> bytes:
++    """Genera un MP4 sintético con 1 vídeo H.264 y 2 pistas de audio AAC
++    (``spa`` con título y ``eng`` sin título) y devuelve sus bytes.
++
++    Args:
++        ancho: Ancho en píxeles.
++        alto: Alto en píxeles.
++        segundos: Duración.
++
++    Returns:
++        Los bytes del MP4.
++    """
++    with ffmpeg_work_dir() as carpeta:
++        salida = carpeta / "multipista.mp4"
++        args = [
++            "-y",
++            "-f", "lavfi",
++            "-i", f"testsrc=size={ancho}x{alto}:rate=10:duration={segundos}",
++            "-f", "lavfi", "-i", f"sine=frequency=440:duration={segundos}",
++            "-f", "lavfi", "-i", f"sine=frequency=880:duration={segundos}",
++            "-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0",
++            "-c:v", "libx264", "-pix_fmt", "yuv420p",
++            "-c:a", "aac",
++            "-metadata:s:a:0", "language=spa",
++            "-metadata:s:a:0", "title=Pista 1",
++            "-metadata:s:a:1", "language=eng",
++            str(salida),
++        ]
++        run_ffmpeg(args, context="al generar el vídeo multipista de test")
++        return salida.read_bytes()
+diff --git a/tests/test_api_video_tracks.py b/tests/test_api_video_tracks.py
+new file mode 100644
+index 0000000..e9a3704
+--- /dev/null
++++ b/tests/test_api_video_tracks.py
+@@ -0,0 +1,169 @@
++"""Tests de POST /video/tracks.
++
++- **Con ffmpeg/ffprobe de verdad** (fixture ``ffmpeg_de_verdad``): vídeos
++  sintéticos (1 vídeo + 2 audios, y 1 vídeo sin audio), nunca Big Buck
++  Bunny, más archivos inválidos (texto y bytes aleatorios).
++- **Con el service parcheado** (``monkeypatch``): para errores 400/500 y
++  comprobar que el archivo se guarda con nombre fijo.
++
++Fuentes:
++    - https://fastapi.tiangolo.com/tutorial/testing/
++    - Subir archivos con TestClient (``files=``):
++      https://www.python-httpx.org/quickstart/#sending-multipart-file-uploads
++    - monkeypatch: https://docs.pytest.org/en/stable/how-to/monkeypatch.html
++"""
++
++import pytest
++
++from services.ffmpeg_runner import FFmpegError, FFmpegTimeoutError
++from tests.helpers import generar_video, generar_video_multipista
++
++URL = "/video/tracks"
++
++CLAVES_PISTA = {
++    "index", "type", "codec", "codec_long_name",
++    "language", "title", "channels", "width", "height",
++}
++
++
++def _subir(client, contenido: bytes, nombre: str = "video.mp4"):
++    """POST /video/tracks con un archivo."""
++    return client.post(URL, files={"file": (nombre, contenido, "video/mp4")})
++
++
++# --- Con ffprobe de verdad ---------------------------------------------------
++
++def test_tracks_de_mp4_con_video_y_dos_audios(client, ffmpeg_de_verdad):
++    """MP4 sintético con 1 vídeo + 2 audios (spa con título, eng sin)."""
++    mp4 = generar_video_multipista(64, 48, segundos=1)
++    r = _subir(client, mp4)
++    assert r.status_code == 200
++    assert r.headers["content-type"] == "application/json"
++
++    body = r.json()
++    assert set(body) == {"total", "by_type", "tracks"}
++    assert body["total"] == 3
++    assert body["by_type"] == {"video": 1, "audio": 2}
++    assert len(body["tracks"]) == 3
++    for pista in body["tracks"]:
++        assert set(pista) == CLAVES_PISTA
++
++    video, audio1, audio2 = body["tracks"]
++    assert video["index"] == 0
++    assert video["type"] == "video"
++    assert video["codec"] == "h264"
++    assert video["codec_long_name"] is not None
++    assert (video["width"], video["height"]) == (64, 48)
++    assert video["channels"] is None
++    assert video["language"] is None
++    assert video["title"] is None
++
++    assert audio1["index"] == 1
++    assert audio1["type"] == "audio"
++    assert audio1["codec"] == "aac"
++    assert audio1["codec_long_name"] is not None
++    assert audio1["channels"] == 1
++    assert audio1["width"] is None
++    assert audio1["height"] is None
++    assert audio1["language"] == "spa"
++    assert audio1["title"] == "Pista 1"
++
++    assert audio2["index"] == 2
++    assert audio2["type"] == "audio"
++    assert audio2["codec"] == "aac"
++    assert audio2["channels"] == 1
++    assert audio2["width"] is None
++    assert audio2["height"] is None
++    assert audio2["language"] == "eng"
++    assert audio2["title"] is None
++
++
++def test_tracks_sin_audio(client, ffmpeg_de_verdad):
++    """Sin audio -> solo 1 pista y by_type solo contiene 'video'."""
++    r = _subir(client, generar_video(32, 24, audio=False))
++    assert r.status_code == 200
++    body = r.json()
++    assert body["total"] == 1
++    assert body["by_type"] == {"video": 1}
++    assert len(body["tracks"]) == 1
++    pista = body["tracks"][0]
++    assert set(pista) == CLAVES_PISTA
++    assert pista["type"] == "video"
++    assert pista["codec"] == "h264"
++    assert pista["channels"] is None
++    assert (pista["width"], pista["height"]) == (32, 24)
++
++
++@pytest.mark.parametrize("contenido", [
++    b"esto no es un video",
++    bytes(range(256)) * 4,
++], ids=["texto", "bytes-aleatorios"])
++def test_archivo_invalido_da_400(client, ffmpeg_de_verdad, contenido):
++    """ffprobe no lo puede leer -> 400 con detail."""
++    r = _subir(client, contenido, nombre="x.bin")
++    assert r.status_code == 400
++    assert "no es un vídeo" in r.json()["detail"]
++
++
++# --- Sin ffmpeg (validación y errores) ---------------------------------------
++
++def test_archivo_vacio_da_400(client):
++    """Vacío -> 400 antes de llamar a ffprobe."""
++    r = _subir(client, b"")
++    assert r.status_code == 400
++    assert "vacío" in r.json()["detail"]
++
++
++def test_falta_el_archivo_da_422(client):
++    """Sin ``file`` -> 422 de FastAPI."""
++    assert client.post(URL).status_code == 422
++
++
++@pytest.mark.parametrize("error, codigo, texto", [
++    (FFmpegError("ffprobe falló"), 400, "no es un vídeo"),
++    (FFmpegTimeoutError("timeout"), 500, "no responde"),
++    (FileNotFoundError("ffprobe"), 500, "no está instalado"),
++])
++def test_errores_de_ffprobe(client, monkeypatch, error, codigo, texto):
++    """ffprobe falla con el archivo -> 400; worker parado o ffprobe
++    ausente -> 500."""
++    def falla(entrada):
++        raise error
++
++    monkeypatch.setattr("app.routers.video.get_video_tracks", falla)
++    r = _subir(client, b"video")
++    assert r.status_code == codigo
++    assert texto in r.json()["detail"]
++
++
++def test_la_entrada_tiene_nombre_fijo(client, monkeypatch):
++    """El service recibe 'entrada' (nunca el nombre del cliente) con los
++    bytes subidos, y la respuesta sigue el response_model."""
++    vistos = []
++
++    def tracks_falsos(entrada):
++        vistos.append((entrada.name, entrada.read_bytes()))
++        return {
++            "total": 1,
++            "by_type": {"audio": 1},
++            "tracks": [{
++                "index": 0, "type": "audio", "codec": "aac",
++                "codec_long_name": None, "language": None, "title": None,
++                "channels": 2, "width": None, "height": None,
++            }],
++        }
++
++    monkeypatch.setattr("app.routers.video.get_video_tracks", tracks_falsos)
++    r = _subir(client, b"audio", nombre="../../etc/passwd")
++    assert r.status_code == 200
++    assert vistos == [("entrada", b"audio")]
++    assert r.json()["total"] == 1
++    assert set(r.json()["tracks"][0]) == CLAVES_PISTA
++
++
++def test_aparece_en_openapi(client):
++    """El endpoint sale en /openapi.json con su response_model."""
++    esquema = client.get("/openapi.json").json()
++    respuesta = esquema["paths"][URL]["post"]["responses"]["200"]
++    ref = respuesta["content"]["application/json"]["schema"]["$ref"]
++    assert ref.endswith("/VideoTracksOut")
+diff --git a/tests/test_video_tracks.py b/tests/test_video_tracks.py
+new file mode 100644
+index 0000000..29d62fa
+--- /dev/null
++++ b/tests/test_video_tracks.py
+@@ -0,0 +1,291 @@
++"""Tests de services.video_tracks (conteo y detalle de pistas).
++
++- **Con la salida de ffprobe simulada**: ``summarize_tracks`` es una
++  función pura y se prueba con JSON escritos a mano (multipista, ``und``,
++  ``title`` vs ``name``, subtítulos, campos que faltan, lista vacía).
++  ``get_video_tracks`` se prueba parcheando ``subprocess.run`` para ver
++  el comando exacto (``-show_streams`` sin ``-show_format``).
++- **Con ffprobe de verdad** (skip si no está): vídeos sintéticos
++  (``testsrc`` + ``sine``), nunca Big Buck Bunny.
++
++Fuentes:
++    - ``unittest.mock.patch``:
++      https://docs.python.org/3/library/unittest.mock.html#patch
++    - ``skipif`` + ``shutil.which``:
++      https://docs.pytest.org/en/stable/how-to/skipping.html
++"""
++
++import json
++import shutil
++import subprocess
++from unittest import mock
++
++import pytest
++
++from services.ffmpeg_runner import FFmpegError
++from services.video_tracks import get_video_tracks, summarize_tracks
++from tests.helpers import generar_video, generar_video_multipista
++
++SUBPROCESS_RUN = "services.ffmpeg_runner.subprocess.run"
++
++hay_ffprobe = pytest.mark.skipif(shutil.which("ffprobe") is None,
++                                 reason="ffprobe no está instalado")
++
++CLAVES_PISTA = {
++    "index", "type", "codec", "codec_long_name",
++    "language", "title", "channels", "width", "height",
++}
++
++FFPROBE_MULTI = {
++    "streams": [
++        {
++            "index": 0, "codec_type": "video", "codec_name": "h264",
++            "codec_long_name": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
++            "width": 320, "height": 180,
++            "tags": {"language": "und"},
++        },
++        {
++            "index": 1, "codec_type": "audio", "codec_name": "aac",
++            "codec_long_name": "AAC (Advanced Audio Coding)",
++            "channels": 1,
++            "tags": {"language": "spa", "title": "Español"},
++        },
++        {
++            "index": 2, "codec_type": "audio", "codec_name": "ac3",
++            "codec_long_name": "ATSC A/52A (AC-3)",
++            "channels": 6,
++            "tags": {"language": "eng", "name": "Inglés"},
++        },
++        {
++            "index": 3, "codec_type": "subtitle", "codec_name": "mov_text",
++            "codec_long_name": "MOV text",
++            "tags": {"language": "cat"},
++        },
++    ]
++}
++
++
++def _proceso(returncode: int, stdout: str = "",
++             stderr: str = "") -> subprocess.CompletedProcess:
++    """Resultado falso de subprocess.run."""
++    return subprocess.CompletedProcess(args=[], returncode=returncode,
++                                       stdout=stdout, stderr=stderr)
++
++
++# --- summarize_tracks (sin ffprobe) ------------------------------------------
++
++def test_summarize_tracks_multipista():
++    """Cuenta tipos presentes, aplica null a lo que no toca y resuelve
++    language/title (incluido und -> None y fallback a name)."""
++    assert summarize_tracks(FFPROBE_MULTI) == {
++        "total": 4,
++        "by_type": {"video": 1, "audio": 2, "subtitle": 1},
++        "tracks": [
++            {
++                "index": 0,
++                "type": "video",
++                "codec": "h264",
++                "codec_long_name":
++                    "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
++                "language": None,
++                "title": None,
++                "channels": None,
++                "width": 320,
++                "height": 180,
++            },
++            {
++                "index": 1,
++                "type": "audio",
++                "codec": "aac",
++                "codec_long_name": "AAC (Advanced Audio Coding)",
++                "language": "spa",
++                "title": "Español",
++                "channels": 1,
++                "width": None,
++                "height": None,
++            },
++            {
++                "index": 2,
++                "type": "audio",
++                "codec": "ac3",
++                "codec_long_name": "ATSC A/52A (AC-3)",
++                "language": "eng",
++                "title": "Inglés",
++                "channels": 6,
++                "width": None,
++                "height": None,
++            },
++            {
++                "index": 3,
++                "type": "subtitle",
++                "codec": "mov_text",
++                "codec_long_name": "MOV text",
++                "language": "cat",
++                "title": None,
++                "channels": None,
++                "width": None,
++                "height": None,
++            },
++        ],
++    }
++
++
++def test_campos_que_no_aplican_son_none():
++    """Aunque un stream traiga width/height en audio o channels en vídeo,
++    la salida solo conserva los campos que aplican a su tipo."""
++    datos = {
++        "streams": [
++            {"index": 0, "codec_type": "video", "codec_name": "h264",
++             "width": 64, "height": 48, "channels": 2},
++            {"index": 1, "codec_type": "audio", "codec_name": "aac",
++             "width": 64, "height": 48, "channels": 2},
++        ]
++    }
++    res = summarize_tracks(datos)
++    assert res["tracks"][0]["channels"] is None
++    assert res["tracks"][1]["width"] is None
++    assert res["tracks"][1]["height"] is None
++
++
++def test_title_tiene_prioridad_sobre_name():
++    """Si un stream tiene ambos tags (title y name), gana title."""
++    datos = {
++        "streams": [
++            {"codec_type": "audio", "codec_name": "aac",
++             "tags": {"title": "Principal", "name": "Secundario"}},
++        ]
++    }
++    pista = summarize_tracks(datos)["tracks"][0]
++    assert pista["title"] == "Principal"
++    assert pista["index"] == 0
++    assert set(pista) == CLAVES_PISTA
++
++
++def test_language_und_mayusculas_o_vacio_es_none():
++    """'und', 'UND', 'N/A' o '' se normalizan a None."""
++    datos = {
++        "streams": [
++            {"codec_type": "audio", "tags": {"language": "UND"}},
++            {"codec_type": "audio", "tags": {"language": "und"}},
++            {"codec_type": "audio", "tags": {"language": "N/A"}},
++            {"codec_type": "audio", "tags": {"language": ""}},
++            {"codec_type": "audio"},
++        ]
++    }
++    idiomas = [p["language"] for p in summarize_tracks(datos)["tracks"]]
++    assert idiomas == [None, None, None, None, None]
++
++
++def test_sin_streams():
++    """Contenedor sin pistas -> total 0, by_type {} y tracks []."""
++    assert summarize_tracks({"streams": []}) == {
++        "total": 0, "by_type": {}, "tracks": [],
++    }
++    assert summarize_tracks({}) == {
++        "total": 0, "by_type": {}, "tracks": [],
++    }
++
++
++def test_solo_audio():
++    """Un archivo sin vídeo funciona y solo incluye audio en by_type."""
++    datos = {
++        "streams": [
++            {"index": 0, "codec_type": "audio", "codec_name": "mp3",
++             "channels": 2},
++        ]
++    }
++    res = summarize_tracks(datos)
++    assert res["total"] == 1
++    assert res["by_type"] == {"audio": 1}
++    assert res["tracks"][0]["width"] is None
++    assert res["tracks"][0]["height"] is None
++    assert res["tracks"][0]["channels"] == 2
++
++
++# --- get_video_tracks (comando, sin ffprobe) ---------------------------------
++
++@mock.patch(SUBPROCESS_RUN,
++            return_value=_proceso(0, stdout=json.dumps(FFPROBE_MULTI)))
++def test_comando_ffprobe_solo_show_streams(mock_run, tmp_path):
++    """Ejecuta ffprobe con -v error -print_format json -show_streams
++    (sin -show_format)."""
++    entrada = tmp_path / "entrada"
++    res = get_video_tracks(entrada)
++    assert res == summarize_tracks(FFPROBE_MULTI)
++    assert mock_run.call_args.args[0] == [
++        "ffprobe", "-v", "error", "-print_format", "json",
++        "-show_streams", str(entrada),
++    ]
++
++
++@mock.patch(SUBPROCESS_RUN, return_value=_proceso(
++    1, stderr="entrada: Invalid data found when processing input"))
++def test_archivo_ilegible_lanza_ffmpeg_error(mock_run, tmp_path):
++    """ffprobe falla -> FFmpegError."""
++    with pytest.raises(FFmpegError, match="ffprobe falló"):
++        get_video_tracks(tmp_path / "entrada")
++
++
++# --- Con ffprobe de verdad ---------------------------------------------------
++
++@hay_ffprobe
++def test_real_mp4_multipista(tmp_path):
++    """MP4 sintético con 1 vídeo + 2 audios (spa con título, eng sin)."""
++    entrada = tmp_path / "entrada"
++    entrada.write_bytes(generar_video_multipista(64, 48, segundos=1))
++    res = get_video_tracks(entrada)
++
++    assert res["total"] == 3
++    assert res["by_type"] == {"video": 1, "audio": 2}
++    assert len(res["tracks"]) == 3
++    for pista in res["tracks"]:
++        assert set(pista) == CLAVES_PISTA
++
++    video, audio1, audio2 = res["tracks"]
++    assert video["index"] == 0
++    assert video["type"] == "video"
++    assert video["codec"] == "h264"
++    assert (video["width"], video["height"]) == (64, 48)
++    assert video["channels"] is None
++    assert video["language"] is None
++    assert video["title"] is None
++
++    assert audio1["index"] == 1
++    assert audio1["type"] == "audio"
++    assert audio1["codec"] == "aac"
++    assert audio1["channels"] == 1
++    assert audio1["width"] is None
++    assert audio1["height"] is None
++    assert audio1["language"] == "spa"
++    assert audio1["title"] == "Pista 1"
++
++    assert audio2["index"] == 2
++    assert audio2["type"] == "audio"
++    assert audio2["codec"] == "aac"
++    assert audio2["channels"] == 1
++    assert audio2["width"] is None
++    assert audio2["height"] is None
++    assert audio2["language"] == "eng"
++    assert audio2["title"] is None
++
++
++@hay_ffprobe
++def test_real_sin_audio(tmp_path):
++    """MP4 sintético sin audio -> solo tipo video en by_type."""
++    entrada = tmp_path / "entrada"
++    entrada.write_bytes(generar_video(32, 24, audio=False))
++    res = get_video_tracks(entrada)
++    assert res["total"] == 1
++    assert res["by_type"] == {"video": 1}
++    assert res["tracks"][0]["type"] == "video"
++    assert res["tracks"][0]["channels"] is None
++    assert (res["tracks"][0]["width"], res["tracks"][0]["height"]) == (32, 24)
++
++
++@hay_ffprobe
++def test_real_no_es_video(tmp_path):
++    """Texto -> ffprobe falla -> FFmpegError."""
++    entrada = tmp_path / "entrada"
++    entrada.write_bytes(b"esto no es un video")
++    with pytest.raises(FFmpegError, match="ffprobe falló"):
++        get_video_tracks(entrada)
+-- 
+2.34.1
+
