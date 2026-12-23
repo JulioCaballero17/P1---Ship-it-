@@ -3,7 +3,8 @@
 ## 1. Qué es el proyecto
 
 - **P1 "Ship it! JPEG as a Service"** (terminada): el seminario S1 (mini-JPEG, color, croma...) convertido en una API con FastAPI y Docker.
-- **S2 "MPEG-4 Lab"** (en curso, mismo repo): cada ejercicio añade a esa API un endpoint nuevo que trabaja con vídeo (FFmpeg).
+- **S2 "MPEG-4 Lab"** (terminado): endpoints de vídeo con FFmpeg. Entrega en `S2/`.
+- **P2 "Codec Wars & the Monster API"** (en curso): conversor de códecs, Codec Wars, encoding ladder, HLS/DASH, GUI y pipeline de IA. Entrega en `P2/`.
 
 Autores: Julio Caballero y Alex Carrascal (UPF). Python 3.13. Uso y ejemplos con curl: `README.md`.
 
@@ -14,10 +15,11 @@ app/                    la API: solo HTTP
   main.py               crea la app, GET /health, middleware LimiteCuerpo, include_router
   limites.py            límites contra abusos: tamaño (413), píxeles (413), concurrencia (503)
   schemas.py            modelos de Pydantic y enums (p. ej. ChromaMode)
-  routers/              un archivo por grupo: color.py, image.py, jpeg.py, battle.py
+  routers/              un archivo por grupo: color, image, jpeg, battle, video (.py)
 services/               la lógica, sin nada de HTTP
   ffmpeg_runner.py      ÚNICO sitio que ejecuta ffmpeg y ffprobe
-  resize.py chroma.py   servicios que usan ffmpeg
+  resize.py chroma.py   imágenes, con ffmpeg
+  video_*.py            vídeo, uno por endpoint (resize, chroma, info, container, tracks, motion, histogram, gop)
   color, dct, zigzag, rle, mini_jpeg, metrics, battle, dwt (.py)   numpy/Pillow, sin ffmpeg
 ffmpeg/                 Dockerfile (Alpine) y worker.sh del contenedor de FFmpeg
 tests/                  pytest: conftest.py (fixtures), helpers.py, test_*.py
@@ -26,8 +28,9 @@ docker-compose.yml      proyecto practice1: servicios api + ffmpeg, volumen shar
 ataques/                script de ataques del ex10 de la P1
 s1/  screenshots/       código original del S1 y capturas: solo referencia
 media/                  vídeos en local, ignorada por git
-agent_logs/             logs completos del agente (S2)
-S2/                     entrega del S2: exN/README.md con resultados, capturas y JSON
+agent_logs/             logs del agente (S2: exN_*.md; P2: p2_exN_*.md)
+S2/  P2/                entregas: exN/README.md con resultados, capturas y JSON
+.claude/                skills (/ejercicio, /verificar, /revisar) y reglas por ruta
 ```
 
 Petición que usa ffmpeg (ejemplo: `POST /image/resize`):
@@ -73,9 +76,9 @@ salida = run_ffprobe(["-v", "error", "-print_format", "json",
 datos = json.loads(salida)
 ```
 
-**Puntos abiertos del S2 (sin decidir: pregunta antes de resolverlos):**
+**Límites (cambiarlos es una decisión: mide, propón y pregunta):**
 
-- Los límites están pensados para imágenes: 30 s de espera al worker (`FFMPEG_TIMEOUT`), un trabajo a la vez en el worker, y 512 MB y 1 CPU para el contenedor de FFmpeg.
+- 30 s de espera al worker (`FFMPEG_TIMEOUT`), un trabajo a la vez, y 512 MB y 1 CPU para el contenedor de FFmpeg. **En la P2 se quedan cortos**: codificar en AV1 o una ladder entera puede pasar de 30 s. Si el worker tarda más, la API da 500 pero el worker sigue con el trabajo abandonado.
 - **Tamaño de subida (resuelto en el ex5 del S2):** 20 MB para todo (`MAX_UPLOAD_BYTES`) salvo las rutas `/video/`, que tienen 100 MB (`MAX_VIDEO_UPLOAD_BYTES`), ambos en `app/limites.py`. Por qué: el ex5 recorta Big Buck Bunny completo (62 MB); las imágenes no necesitan más y subir el límite general solo abriría la puerta a abusos. El middleware elige el límite por la ruta (`scope["path"]`), que se sabe antes de leer el cuerpo, así que sigue cortando con 413 sin leer de más. Coste: la API guarda el vídeo 2-3 veces en memoria por petición (~1,2 GB con 4 a la vez, dentro de los 2,5 GB del contenedor).
 
 ## 4. Convenciones de código
@@ -118,16 +121,30 @@ docker compose run --rm api pytest               # tests en Docker, con el worke
 
 ## 7. Git
 
+- Se trabaja en la rama propia (`Carrascal` o `Julio-Caballero`) y se entra a `main` solo por Pull Request.
 - Commits pequeños, en inglés, uno por cambio lógico, con prefijo: `feat(api):`, `feat(services):`, `fix:`, `refactor:`, `test:`, `docs:`, `build:`, `chore:`.
-- Añade los archivos por su nombre, no con `git add -A` (pytest deja un `.coverage` que no está en `.gitignore`).
+- Añade los archivos por su nombre, no con `git add -A`.
 - No hagas push ni merge si no se pide.
 
 ## 8. Registro de la IA
 
-- Cada ejercicio del S2 se documenta en `PROMPTS.md`, bajo `# S2 – MPEG-4 Lab`: *Prompt* / *Log del agente* / *Qué hizo la IA* / *Qué tuve que arreglar a mano* (lo rellena la persona, no la IA) / *Cómo lo he verificado* (comandos con su output real).
-- El log completo del agente va en `agent_logs/`.
+- **P2**: cada ejercicio deja `P2/exN/README.md` (enunciado, qué se entrega y dónde está, resultados, *Qué hizo la IA*, *Qué falló*, *Cómo se ha verificado*) y su log en `agent_logs/p2_exN_<tema>.md`.
+- *Qué falló* es obligatorio aunque sea "nada": de ahí sale el `AI_EVALUATION.md` del ex9. Con el commit o el output, no de memoria.
+- *Qué tuve que arreglar a mano* lo rellena la persona, no la IA.
+- El **análisis del ex3** y la **reflexión del ex10** los escribe la persona, sin IA. La IA deja el hueco.
+- S2 (cerrado): está en `PROMPTS.md`, bajo `# S2 – MPEG-4 Lab`.
 
-## 9. Qué NO hacer
+## 9. Lo que ya nos ha pasado (no lo repitas)
+
+- **Endpoint que va en local y da 500 en Docker**: a 1920x1080 el worker tardó 59 s (S2 ex2). Mide en Docker antes de fijar un límite.
+- **ffmpeg no es el mismo en todas partes**: con la 6.1 el título de las pistas de un MP4 no sale; con la 8.1 sale como `name`. Di siempre con qué versión has medido.
+- **Comandos de tutoriales viejos**: `-debug vis_mb_type` ya no existe (S2 ex7). Comprueba la opción en la ayuda de ffmpeg antes de usarla.
+- **ffmpeg no avisa de todo**: una opción del decoder puesta detrás de `-i` se ignora sin error. Mira la salida, no solo el código 0.
+- **Copiar un bloque del router**: dos de las tres IAs del S2 ex10 lo hicieron. Antes de escribir un endpoint, busca `_procesar_video` y `_analizar_con_ffprobe` en `app/routers/video.py`.
+- **Windows**: `subprocess` con `text=True` y sin `encoding` lee en cp1252 y rompe las tildes. Y `.sh` siempre con LF.
+- **Decir que algo pasa sin haberlo ejecutado**: si no puedes lanzar los tests o Docker, dilo.
+
+## 10. Qué NO hacer
 
 - No toques `s1/` ni el código de la P1 si no se pide. Si ves algo raro, dilo, no lo arregles.
 - No añadas extras que no pide el enunciado ni adelantes ejercicios.
