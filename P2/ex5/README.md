@@ -52,12 +52,17 @@ curl.exe -F "file=@media/bbb_1080p_60s.mp4" http://localhost:8000/video/hls
 
 Un minuto en 1080p tarda unos 2 minutos. Después, abrir <http://localhost:8000/player>: sin `id`, enseña el último stream. Se guardan los 5 últimos.
 
+En el Docker de Alex (Windows, Chrome), con 60 s de Big Buck Bunny:
+
+![El reproductor en Docker](ex5_docker.png)
+
 ## Qué falló y cómo se arregló
 
 | Qué falló | Cómo se vio | Arreglo |
 |---|---|---|
 | Con la conexión mala, **el vídeo se paraba** en vez de bajar de calidad | Probando el reproductor en Chrome: el búfer llegó a 0 | El agente simulaba la lentitud en el navegador y hls.js no se enteraba hasta el final. Ahora la hace el servidor |
 | Quedaba un hueco grande debajo del vídeo | En la misma captura | Se reordenó la página |
+| En el mapa faltaban por pintar dos trozos que sí se habían visto (el 8 y el 17 de la captura de Docker) | Al mirar la captura de Alex | Se pintan al descargarse (`FRAG_LOADED`) y no al entrar en el búfer. En el entorno del agente no se llegó a reproducir |
 
 ## Límites
 

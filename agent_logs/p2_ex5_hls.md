@@ -65,4 +65,8 @@ registro del reproductor (46 s grabados, 0 fotogramas perdidos):
 44,1 s · 720p
 ```
 
+## 6. Docker, en el Windows de Alex
+
+El stream se crea y el reproductor funciona (`P2/ex5/ex5_docker.png`). En la captura hay dos trozos sin pintar en el mapa. El agente no consiguió repetir el fallo en su Chrome (los 26 trozos salían pintados), pero cambió el evento con el que se pintan: `FRAG_LOADED` en vez de `FRAG_BUFFERED`.
+
 **No comprobado**: Safari, iPhone y Firefox.
