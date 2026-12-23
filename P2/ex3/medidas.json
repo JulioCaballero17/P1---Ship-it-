@@ -1,0 +1,218 @@
+[
+ {
+  "codec": "vp8",
+  "objetivo_kbps": 150,
+  "pedido_kbps": 150,
+  "real_kbps": 152.2,
+  "bytes_video": 380434,
+  "bytes_archivo": 652013,
+  "archivo": "vp8_150.webm",
+  "tiempos_s": [
+   7.42,
+   7.43,
+   7.38
+  ],
+  "tiempo_s": 7.42,
+  "vmaf": 51.4,
+  "vmaf_peor": 26.4,
+  "vmaf_180p": 87.5
+ },
+ {
+  "codec": "vp9",
+  "objetivo_kbps": 150,
+  "pedido_kbps": 134,
+  "real_kbps": 145.4,
+  "bytes_video": 363575,
+  "bytes_archivo": 635078,
+  "archivo": "vp9_150.webm",
+  "tiempos_s": [
+   5.85,
+   6.07,
+   6.01
+  ],
+  "tiempo_s": 6.01,
+  "vmaf": 71.8,
+  "vmaf_peor": 45.5,
+  "vmaf_180p": 92.7
+ },
+ {
+  "codec": "h265",
+  "objetivo_kbps": 150,
+  "pedido_kbps": 128,
+  "real_kbps": 150.0,
+  "bytes_video": 374967,
+  "bytes_archivo": 712846,
+  "archivo": "h265_150.mp4",
+  "tiempos_s": [
+   4.65,
+   4.65,
+   4.6
+  ],
+  "tiempo_s": 4.65,
+  "vmaf": 72.2,
+  "vmaf_peor": 34.4,
+  "vmaf_180p": 92.8
+ },
+ {
+  "codec": "av1",
+  "objetivo_kbps": 150,
+  "pedido_kbps": 150,
+  "real_kbps": 152.4,
+  "bytes_video": 380877,
+  "bytes_archivo": 652071,
+  "archivo": "av1_150.webm",
+  "tiempos_s": [
+   4.0,
+   4.04,
+   4.0
+  ],
+  "tiempo_s": 4.0,
+  "vmaf": 77.8,
+  "vmaf_peor": 55.1,
+  "vmaf_180p": 94.2
+ },
+ {
+  "codec": "vp8",
+  "objetivo_kbps": 300,
+  "pedido_kbps": 307,
+  "real_kbps": 297.2,
+  "bytes_video": 743059,
+  "bytes_archivo": 1014645,
+  "archivo": "vp8_300.webm",
+  "tiempos_s": [
+   7.28,
+   7.18,
+   7.18
+  ],
+  "tiempo_s": 7.18,
+  "vmaf": 69.4,
+  "vmaf_peor": 44.1,
+  "vmaf_180p": 93.2
+ },
+ {
+  "codec": "vp9",
+  "objetivo_kbps": 300,
+  "pedido_kbps": 290,
+  "real_kbps": 295.8,
+  "bytes_video": 739533,
+  "bytes_archivo": 1011048,
+  "archivo": "vp9_300.webm",
+  "tiempos_s": [
+   6.62,
+   6.61,
+   6.66
+  ],
+  "tiempo_s": 6.62,
+  "vmaf": 81.9,
+  "vmaf_peor": 59.2,
+  "vmaf_180p": 95.4
+ },
+ {
+  "codec": "h265",
+  "objetivo_kbps": 300,
+  "pedido_kbps": 257,
+  "real_kbps": 299.5,
+  "bytes_video": 748660,
+  "bytes_archivo": 1086539,
+  "archivo": "h265_300.mp4",
+  "tiempos_s": [
+   5.25,
+   5.31,
+   5.26
+  ],
+  "tiempo_s": 5.26,
+  "vmaf": 81.9,
+  "vmaf_peor": 49.3,
+  "vmaf_180p": 95.3
+ },
+ {
+  "codec": "av1",
+  "objetivo_kbps": 300,
+  "pedido_kbps": 300,
+  "real_kbps": 303.0,
+  "bytes_video": 757580,
+  "bytes_archivo": 1028849,
+  "archivo": "av1_300.webm",
+  "tiempos_s": [
+   4.19,
+   4.2,
+   4.25
+  ],
+  "tiempo_s": 4.2,
+  "vmaf": 84.8,
+  "vmaf_peor": 69.5,
+  "vmaf_180p": 95.9
+ },
+ {
+  "codec": "vp8",
+  "objetivo_kbps": 500,
+  "pedido_kbps": 519,
+  "real_kbps": 501.9,
+  "bytes_video": 1254675,
+  "bytes_archivo": 1526253,
+  "archivo": "vp8_500.webm",
+  "tiempos_s": [
+   7.54,
+   7.54,
+   7.38
+  ],
+  "tiempo_s": 7.54,
+  "vmaf": 81.0,
+  "vmaf_peor": 53.8,
+  "vmaf_180p": 95.6
+ },
+ {
+  "codec": "vp9",
+  "objetivo_kbps": 500,
+  "pedido_kbps": 536,
+  "real_kbps": 490.9,
+  "bytes_video": 1227370,
+  "bytes_archivo": 1498896,
+  "archivo": "vp9_500.webm",
+  "tiempos_s": [
+   6.97,
+   6.92,
+   6.91
+  ],
+  "tiempo_s": 6.92,
+  "vmaf": 87.6,
+  "vmaf_peor": 68.2,
+  "vmaf_180p": 96.5
+ },
+ {
+  "codec": "h265",
+  "objetivo_kbps": 500,
+  "pedido_kbps": 432,
+  "real_kbps": 501.5,
+  "bytes_video": 1253808,
+  "bytes_archivo": 1591687,
+  "archivo": "h265_500.mp4",
+  "tiempos_s": [
+   5.86,
+   5.96,
+   5.91
+  ],
+  "tiempo_s": 5.91,
+  "vmaf": 87.9,
+  "vmaf_peor": 60.5,
+  "vmaf_180p": 96.6
+ },
+ {
+  "codec": "av1",
+  "objetivo_kbps": 500,
+  "pedido_kbps": 500,
+  "real_kbps": 505.3,
+  "bytes_video": 1263287,
+  "bytes_archivo": 1534574,
+  "archivo": "av1_500.webm",
+  "tiempos_s": [
+   4.35,
+   4.45,
+   4.34
+  ],
+  "tiempo_s": 4.35,
+  "vmaf": 89.4,
+  "vmaf_peor": 78.6,
+  "vmaf_180p": 96.8
+ }
+]
