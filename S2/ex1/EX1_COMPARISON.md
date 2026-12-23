@@ -84,7 +84,7 @@ flake8 app services tests
 | Tiempo | 2 min 15 s (15:31 → 15:34) | 2 min 36 s (15:54 → 15:56) |
 | Nº de intervenciones mías | 0 | 0 |
 
-Logs: [sin contexto](agent_logs/ex1_sin_contexto.md) · [con contexto](agent_logs/ex1_con_contexto.md)
+Logs: [sin contexto](../../agent_logs/ex1_sin_contexto.md) · [con contexto](../../agent_logs/ex1_con_contexto.md)
 
 ## 4. Conclusión: qué cambia
 

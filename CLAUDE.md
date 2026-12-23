@@ -27,6 +27,7 @@ ataques/                script de ataques del ex10 de la P1
 s1/  screenshots/       código original del S1 y capturas: solo referencia
 media/                  vídeos en local, ignorada por git
 agent_logs/             logs completos del agente (S2)
+S2/                     entrega del S2: exN/README.md con resultados, capturas y JSON
 ```
 
 Petición que usa ffmpeg (ejemplo: `POST /image/resize`):
