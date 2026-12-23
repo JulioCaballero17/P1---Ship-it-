@@ -7,9 +7,12 @@ Fuente (sección "conftest.py: sharing fixtures across multiple files"):
 https://docs.pytest.org/en/stable/reference/fixtures.html
 """
 
+import shutil
+import subprocess
 from io import BytesIO
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from services.ffmpeg_runner import FFmpegError, ffmpeg_work_dir, run_ffmpeg
@@ -30,6 +33,22 @@ def imagen_a_bytes(img: Image.Image, formato: str = "PNG") -> bytes:
     buffer = BytesIO()
     img.save(buffer, format=formato)
     return buffer.getvalue()
+
+
+# --- Resultado falso de subprocess.run y tests que necesitan ffmpeg ---------
+
+# Para saltarse un test si en esta máquina no hay ffmpeg (o ffprobe, que va
+# en el mismo paquete): dentro del contenedor de la API no están.
+hay_ffmpeg = pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="ffmpeg/ffprobe no está instalado")
+
+
+def proceso(returncode: int, stderr: str = "",
+            stdout: str = "") -> subprocess.CompletedProcess:
+    """Resultado falso de ``subprocess.run`` con el código indicado."""
+    return subprocess.CompletedProcess(args=[], returncode=returncode,
+                                       stdout=stdout, stderr=stderr)
 
 
 # --- S2, ex2: vídeos sintéticos ---------------------------------------------

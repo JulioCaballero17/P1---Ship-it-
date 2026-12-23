@@ -96,9 +96,10 @@ Fuentes:
       https://fastapi.tiangolo.com/tutorial/bigger-applications/
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import (APIRouter, Depends, File, Form, HTTPException,
                      UploadFile)
@@ -129,73 +130,45 @@ from services.video_tracks import SinPistasError, count_tracks
 router = APIRouter(prefix="/video", tags=["video"],
                    dependencies=[Depends(limitar_concurrencia)])
 
-# Para /docs y /openapi.json: la respuesta 200 es un MP4 (no JSON).
-RESPUESTA_MP4 = {
-    200: {
-        "content": {"video/mp4": {}},
-        "description": "El vídeo con la nueva resolución, en MP4 "
-                       "(H.264 + AAC).",
-    },
-}
 
-RESPUESTA_MP4_CROMA = {
-    200: {
-        "content": {"video/mp4": {}},
-        "description": "El vídeo con el croma pedido, en MP4 (H.264 "
-                       "yuv444p / yuv422p / yuv420p + AAC).",
-    },
-}
+def _respuesta(descripcion: str, *tipos: str) -> dict[int, dict[str, Any]]:
+    """Para ``/docs`` y ``/openapi.json``: la respuesta 200 es un archivo
+    (un MP4 si no se dice otro tipo) y no JSON."""
+    return {200: {"content": {tipo: {} for tipo in tipos or ("video/mp4",)},
+                  "description": descripcion}}
 
-RESPUESTA_MP4_CONTENEDOR = {
-    200: {
-        "content": {"video/mp4": {}},
-        "description": "MP4 de 20 s con 4 pistas: el vídeo original "
-                       "copiado (sin recodificar) + audio AAC mono + MP3 "
-                       "estéreo 96 kb/s + AC3 estéreo 192 kb/s.",
-    },
-}
 
-RESPUESTA_MP4_MOVIMIENTO = {
-    200: {
-        "content": {"video/mp4": {}},
-        "description": "El vídeo en MP4 (H.264, sin audio) con la rejilla "
-                       "de macroblocks y los vectores de movimiento "
-                       "dibujados.",
-    },
-}
+RESPUESTA_MP4 = _respuesta(
+    "El vídeo con la nueva resolución, en MP4 (H.264 + AAC).")
 
-RESPUESTA_MP4_HISTOGRAMA = {
-    200: {
-        "content": {"video/mp4": {}},
-        "description": "MP4 (H.264 yuv420p, sin audio, 896x360): el vídeo "
-                       "a la izquierda y su histograma Y, U, V a la "
-                       "derecha.",
-    },
-}
+RESPUESTA_MP4_CROMA = _respuesta(
+    "El vídeo con el croma pedido, en MP4 (H.264 yuv444p / yuv422p / yuv420p "
+    "+ AAC).")
 
-RESPUESTA_MP4_GOP = {
-    200: {
-        "content": {"video/mp4": {}},
-        "description": "El vídeo recodificado en MP4 (H.264 con el GOP "
-                       "pedido + AAC si tiene audio).",
-    },
-}
+RESPUESTA_MP4_CONTENEDOR = _respuesta(
+    "MP4 de 20 s con 4 pistas: el vídeo original copiado (sin recodificar) + "
+    "audio AAC mono + MP3 estéreo 96 kb/s + AC3 estéreo 192 kb/s.")
 
-RESPUESTA_CONVERTIDO = {
-    200: {
-        "content": {"video/webm": {}, "video/mp4": {}},
-        "description": "El vídeo convertido: WebM (VP8, VP9 o AV1 + Opus) "
-                       "o MP4 (H.265 + AAC).",
-    },
-}
+RESPUESTA_MP4_MOVIMIENTO = _respuesta(
+    "El vídeo en MP4 (H.264, sin audio) con la rejilla de macroblocks y los "
+    "vectores de movimiento dibujados.")
 
-RESPUESTA_LADDER = {
-    200: {
-        "content": {"application/zip": {}},
-        "description": "ZIP con 1080p.mp4, 720p.mp4, 480p.mp4 y 360p.mp4 "
-                       "(los que quepan en el original) y ladder.json.",
-    },
-}
+RESPUESTA_MP4_HISTOGRAMA = _respuesta(
+    "MP4 (H.264 yuv420p, sin audio, 896x360): el vídeo a la izquierda y su "
+    "histograma Y, U, V a la derecha.")
+
+RESPUESTA_MP4_GOP = _respuesta(
+    "El vídeo recodificado en MP4 (H.264 con el GOP pedido + AAC si tiene "
+    "audio).")
+
+RESPUESTA_CONVERTIDO = _respuesta(
+    "El vídeo convertido: WebM (VP8, VP9 o AV1 + Opus) o MP4 (H.265 + AAC).",
+    "video/webm", "video/mp4")
+
+RESPUESTA_LADDER = _respuesta(
+    "ZIP con 1080p.mp4, 720p.mp4, 480p.mp4 y 360p.mp4 (los que quepan en el "
+    "original) y ladder.json.",
+    "application/zip")
 
 # P2, ex2: bitrate del vídeo en kb/s. 500 es del orden del original de BBB
 # a 320x180 (656 kb/s). 8000 da de sobra para 1080p.
@@ -241,6 +214,62 @@ def _error_500(error: Exception, accion: str) -> HTTPException:
     return HTTPException(status_code=500, detail=detalle)
 
 
+# Errores que son culpa del archivo -> 400 con este mensaje.
+ERRORES_400: dict[type[Exception], str] = {
+    VideoIlegibleError: "El archivo no es un vídeo válido o está corrupto.",
+    SinPistaDeVideoError: "El archivo no tiene ninguna pista de vídeo.",
+    SinPistaDeAudioError: "El vídeo no tiene audio: no hay nada que "
+                          "exportar a AAC, MP3 y AC3.",
+    InicioFueraDelVideoError: "El recorte no puede empezar ahí: {error}.",
+    SinPistasError: "El archivo no tiene ninguna pista.",
+    SinFotogramasError: "El archivo no tiene fotogramas de vídeo.",
+}
+
+
+@contextmanager
+def _entrada_temporal(datos: bytes, accion: str) -> Iterator[Path]:
+    """Guarda la subida en una carpeta temporal y traduce a HTTP los
+    errores de lo que se haga con ella. Lo usan todos los endpoints.
+
+    Args:
+        datos: El archivo subido.
+        accion: Qué se va a hacer, para el mensaje del 500.
+
+    Yields:
+        La ruta del archivo. Su carpeta se borra al salir del ``with``.
+
+    Raises:
+        HTTPException: 400 si está vacío o es uno de ``ERRORES_400``; 500
+            si ffmpeg falla, no está instalado o el worker no responde.
+    """
+    if not datos:
+        raise HTTPException(status_code=400, detail="El archivo está vacío.")
+
+    with ffmpeg_work_dir() as carpeta:
+        # Nombre fijo, nunca el del cliente, y sin extensión: ffmpeg
+        # detecta el formato mirando el contenido.
+        entrada = carpeta / "entrada"
+        entrada.write_bytes(datos)
+        try:
+            yield entrada
+        except tuple(ERRORES_400) as error:
+            detalle = ERRORES_400[type(error)].format(error=error)
+            raise HTTPException(status_code=400, detail=detalle)
+        except (FFmpegError, FileNotFoundError) as error:
+            raise _error_500(error, accion)
+
+
+def _leer[T](leer: Callable[[Path], T], entrada: Path) -> T:
+    """Ejecuta ``leer`` sabiendo que, si ffmpeg falla, es culpa del archivo
+    (400). Si el worker no responde o falta ffmpeg es nuestra (500)."""
+    try:
+        return leer(entrada)
+    except FFmpegTimeoutError:      # es un FFmpegError: va antes
+        raise
+    except FFmpegError as error:
+        raise VideoIlegibleError("ffmpeg no puede leer el archivo") from error
+
+
 def con_datos[T](datos: bytes, usar: Callable[[Path], T], accion: str) -> T:
     """Flujo común de los endpoints que codifican (y de los trabajos de
     ``jobs.py``): comprobar que los datos son un vídeo y hacer algo con él
@@ -260,32 +289,9 @@ def con_datos[T](datos: bytes, usar: Callable[[Path], T], accion: str) -> T:
         HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
             si ffmpeg falla, no está instalado o el worker no responde.
     """
-    if not datos:
-        raise HTTPException(status_code=400, detail="El archivo está vacío.")
-
-    with ffmpeg_work_dir() as carpeta:
-        # Nombre fijo, nunca el del cliente, y sin extensión: ffmpeg
-        # detecta el formato mirando el contenido.
-        entrada = carpeta / "entrada"
-        entrada.write_bytes(datos)
-
-        # 1) ¿Es un vídeo? Un FFmpegError aquí es culpa del archivo -> 400.
-        #    Pero si el worker no responde o falta ffmpeg, es nuestro -> 500.
-        try:
-            check_video(entrada)
-        except (FFmpegTimeoutError, FileNotFoundError) as error:
-            raise _error_500(error, accion)
-        except FFmpegError:
-            raise HTTPException(
-                status_code=400,
-                detail="El archivo no es un vídeo válido o está corrupto.",
-            )
-
-        # 2) Procesar. Aquí cualquier fallo es un 500.
-        try:
-            return usar(entrada)
-        except (FFmpegError, FileNotFoundError) as error:
-            raise _error_500(error, accion)
+    with _entrada_temporal(datos, accion) as entrada:
+        _leer(check_video, entrada)     # ¿es un vídeo?
+        return usar(entrada)
 
 
 def _procesar_video(file: UploadFile,
@@ -344,42 +350,8 @@ def _analizar_con_ffprobe(file: UploadFile,
             vídeo (``/video/gop``); 500 si ffprobe no está instalado o el
             worker no responde.
     """
-    datos = file.file.read()
-    if not datos:
-        raise HTTPException(status_code=400, detail="El archivo está vacío.")
-
-    with ffmpeg_work_dir() as carpeta:
-        # Nombre fijo y sin extensión: ffprobe detecta el formato mirando
-        # el contenido, no el nombre que manda el cliente.
-        entrada = carpeta / "entrada"
-        entrada.write_bytes(datos)
-        try:
-            return analizar(entrada)
-        except (FFmpegTimeoutError, FileNotFoundError) as error:
-            # Culpa nuestra (worker parado o ffprobe sin instalar) -> 500.
-            # FFmpegTimeoutError va ANTES porque es un FFmpegError.
-            raise _error_500(error, accion)
-        except FFmpegError:
-            # ffprobe ha fallado leyendo el archivo -> culpa del archivo.
-            raise HTTPException(
-                status_code=400,
-                detail="El archivo no es un vídeo válido o está corrupto.",
-            )
-        except SinPistaDeVideoError:
-            raise HTTPException(
-                status_code=400,
-                detail="El archivo no tiene ninguna pista de vídeo.",
-            )
-        except SinPistasError:
-            raise HTTPException(
-                status_code=400,
-                detail="El archivo no tiene ninguna pista.",
-            )
-        except SinFotogramasError:
-            raise HTTPException(
-                status_code=400,
-                detail="El archivo no tiene fotogramas de vídeo.",
-            )
+    with _entrada_temporal(file.file.read(), accion) as entrada:
+        return _leer(analizar, entrada)
 
 
 @router.post("/resize", response_class=Response, responses=RESPUESTA_MP4)
@@ -522,47 +494,12 @@ def bbb_container_endpoint(
             tiene audio o ``start`` está fuera del vídeo; 500 si ffmpeg
             falla, no está instalado o el worker no responde.
     """
-    datos = file.file.read()
-    if not datos:
-        raise HTTPException(status_code=400, detail="El archivo está vacío.")
-
-    with ffmpeg_work_dir() as carpeta:
-        # Nombres fijos, nunca el del cliente.
-        entrada = carpeta / "entrada"
-        salida = carpeta / "salida.mp4"
-        entrada.write_bytes(datos)
-        try:
-            make_bbb_container(entrada, salida, start)
-        except VideoIlegibleError:
-            # ffprobe no puede leer el archivo -> culpa del archivo.
-            raise HTTPException(
-                status_code=400,
-                detail="El archivo no es un vídeo válido o está corrupto.",
-            )
-        except SinPistaDeVideoError:
-            raise HTTPException(
-                status_code=400,
-                detail="El archivo no tiene ninguna pista de vídeo.",
-            )
-        except SinPistaDeAudioError:
-            raise HTTPException(
-                status_code=400,
-                detail="El vídeo no tiene audio: no hay nada que exportar "
-                       "a AAC, MP3 y AC3.",
-            )
-        except InicioFueraDelVideoError as error:
-            raise HTTPException(
-                status_code=400,
-                detail=f"El recorte no puede empezar ahí: {error}.",
-            )
-        except (FFmpegError, FileNotFoundError) as error:
-            # Worker parado, ffmpeg sin instalar o ffmpeg falla al crear
-            # el MP4 (el archivo sí era un vídeo) -> 500.
-            raise _error_500(error, "crear el contenedor MP4")
-
-        # Leer DENTRO del "with": al salir, la carpeta se borra.
-        mp4 = salida.read_bytes()
-    return Response(content=mp4, media_type="video/mp4")
+    # Sin check_video: make_bbb_container ya mira el archivo con ffprobe.
+    with _entrada_temporal(file.file.read(),
+                           "crear el contenedor MP4") as entrada:
+        salida = entrada.with_name("salida.mp4")
+        make_bbb_container(entrada, salida, start)
+        return Response(content=salida.read_bytes(), media_type="video/mp4")
 
 
 @router.post("/tracks", response_model=VideoTracksOut)

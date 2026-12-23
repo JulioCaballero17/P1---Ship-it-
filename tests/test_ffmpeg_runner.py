@@ -25,7 +25,6 @@ Fuentes:
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -47,19 +46,13 @@ from services.ffmpeg_runner import (
     run_ffmpeg,
     run_ffprobe,
 )
+from tests.helpers import proceso
 
 SUBPROCESS_RUN = "services.ffmpeg_runner.subprocess.run"
 # Argumentos de ejemplo (los mismos que monta resize con factor 2). Uno
 # lleva espacios para comprobar que se mantiene como UN argumento.
 ARGS = ["-y", "-i", "/data/work/req-1/mi entrada", "-vf",
         "scale=iw/2:ih/2", "/data/work/req-1/salida.png"]
-
-
-def _proceso(returncode: int, stderr: str = "",
-             stdout: str = "") -> subprocess.CompletedProcess:
-    """Crea un resultado falso de subprocess.run con el código indicado."""
-    return subprocess.CompletedProcess(args=[], returncode=returncode,
-                                       stdout=stdout, stderr=stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -116,7 +109,7 @@ def test_timeout_error_es_un_ffmpeg_error():
     assert issubclass(FFmpegTimeoutError, FFmpegError)
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(1, "Invalid data"))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(1, "Invalid data"))
 def test_chroma_lanza_la_misma_ffmpeg_error(mock_run, tmp_path):
     """El fallo de chroma se captura con la clase importada de resize."""
     from services.resize import FFmpegError as DesdeResize
@@ -186,7 +179,7 @@ def test_run_ffmpeg_largo_usa_el_timeout_largo(tmp_path, monkeypatch):
         run_ffmpeg(ARGS, largo=True)
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(0))
 def test_local_ejecuta_ffmpeg_con_los_argumentos(mock_run):
     """Ejecuta ["ffmpeg", *args] sin shell y capturando la salida."""
     run_ffmpeg(ARGS)
@@ -196,7 +189,7 @@ def test_local_ejecuta_ffmpeg_con_los_argumentos(mock_run):
 
 
 @mock.patch(SUBPROCESS_RUN,
-            return_value=_proceso(1, "línea 1\nlínea 2\nNo such file"))
+            return_value=proceso(1, "línea 1\nlínea 2\nNo such file"))
 def test_local_error_lanza_ffmpeg_error(mock_run):
     """Código != 0 -> FFmpegError con el código, el contexto y el stderr."""
     with pytest.raises(FFmpegError) as info:
@@ -208,7 +201,7 @@ def test_local_error_lanza_ffmpeg_error(mock_run):
     assert not isinstance(info.value, FFmpegTimeoutError)
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(1, "\n".join(
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(1, "\n".join(
     f"línea {i}" for i in range(10))))
 def test_local_error_solo_ultimas_lineas(mock_run):
     """El mensaje lleva solo las últimas 5 líneas del stderr."""
@@ -388,7 +381,7 @@ ARGS_PROBE = ["-v", "error", "-print_format", "json", "-show_format",
 JSON_PROBE = '{"streams": [], "format": {"format_name": "mov"}}'
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0, stdout=JSON_PROBE))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(0, stdout=JSON_PROBE))
 def test_ffprobe_local_devuelve_stdout(mock_run):
     """Ejecuta ["ffprobe", *args] sin shell y devuelve su stdout."""
     assert run_ffprobe(ARGS_PROBE) == JSON_PROBE
@@ -405,7 +398,7 @@ def test_local_lee_la_salida_como_utf8():
     assert salida == "Español \ufffd"
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(
     1, "entrada: Invalid data found when processing input"))
 def test_ffprobe_local_error(mock_run):
     """Código != 0 -> FFmpegError que dice "ffprobe falló"."""

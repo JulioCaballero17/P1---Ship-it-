@@ -15,8 +15,6 @@ Fuentes:
 """
 
 import json
-import shutil
-import subprocess
 from unittest import mock
 
 import pytest
@@ -24,13 +22,9 @@ import pytest
 from services.ffmpeg_runner import FFmpegError, ffmpeg_work_dir
 from services.video_gop import (SinFotogramasError, analyze_gop,
                                 encode_gop, summarize_gop)
-from tests.helpers import generar_video
+from tests.helpers import generar_video, hay_ffmpeg, proceso
 
 SUBPROCESS_RUN = "services.ffmpeg_runner.subprocess.run"
-
-hay_ffmpeg = pytest.mark.skipif(
-    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
-    reason="ffmpeg/ffprobe no está instalado")
 
 
 def _frame(tipo: str, tamano: int, clave: int = 0,
@@ -49,13 +43,6 @@ FFPROBE_FRAMES = {"frames": [
     _frame("I", 900, 1, "0.166667"),
     _frame("P", 300, 0, "0.208333"),
 ]}
-
-
-def _proceso(returncode: int, stdout: str = "",
-             stderr: str = "") -> subprocess.CompletedProcess:
-    """Resultado falso de subprocess.run."""
-    return subprocess.CompletedProcess(args=[], returncode=returncode,
-                                       stdout=stdout, stderr=stderr)
 
 
 # --- summarize_gop (sin ffprobe) ---------------------------------------------
@@ -119,7 +106,7 @@ def test_sin_fotogramas_lanza_error(datos):
 def test_analyze_gop_llama_a_ffprobe_con_show_frames(tmp_path):
     """ffprobe en JSON, solo la primera pista de vídeo y solo los campos
     que hacen falta."""
-    with mock.patch(SUBPROCESS_RUN, return_value=_proceso(
+    with mock.patch(SUBPROCESS_RUN, return_value=proceso(
             0, stdout=json.dumps(FFPROBE_FRAMES))) as run:
         r = analyze_gop(tmp_path / "entrada")
     comando = run.call_args.args[0]
@@ -136,14 +123,14 @@ def test_analyze_gop_llama_a_ffprobe_con_show_frames(tmp_path):
 def test_analyze_gop_propaga_el_error_de_ffprobe(tmp_path):
     """ffprobe falla -> FFmpegError (el router da 400)."""
     with mock.patch(SUBPROCESS_RUN,
-                    return_value=_proceso(1, stderr="Invalid data")):
+                    return_value=proceso(1, stderr="Invalid data")):
         with pytest.raises(FFmpegError):
             analyze_gop(tmp_path / "entrada")
 
 
 def test_encode_gop_comando(tmp_path):
     """libx264 con -g, -bf y -sc_threshold 0, y la salida al final."""
-    with mock.patch(SUBPROCESS_RUN, return_value=_proceso(0)) as run:
+    with mock.patch(SUBPROCESS_RUN, return_value=proceso(0)) as run:
         salida = encode_gop(tmp_path / "entrada", tmp_path / "s.mp4", 48, 2)
     comando = run.call_args.args[0]
     assert comando[0] == "ffmpeg"

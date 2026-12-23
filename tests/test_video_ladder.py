@@ -6,7 +6,6 @@ alineados y el ZIP.
 """
 
 import json
-import shutil
 import zipfile
 from pathlib import Path
 
@@ -17,10 +16,7 @@ from services.video_gop import analyze_gop
 from services.video_info import get_video_info
 from services.video_ladder import (H264, LADDER, Ladder, Peldano,
                                    encode_ladder, make_ladder_zip)
-from tests.helpers import generar_video
-
-hay_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None,
-                                reason="ffmpeg no está instalado")
+from tests.helpers import generar_video, hay_ffmpeg
 
 
 @pytest.mark.parametrize("alto, esperados", [

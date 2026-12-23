@@ -10,3 +10,4 @@ Entrega de la P2, un ejercicio por carpeta.
 | [4 – Encoding ladder](ex4/README.md) | endpoint + your ladder with its justification |
 | [5 – Stream it](ex5/README.md) | a video or GIF of the player switching quality |
 | [6 – GUI](ex6/README.md) | a working demo |
+| [8 – Refactor con IA](ex8/README.md) | `git diff --stat` + a metrics table |
