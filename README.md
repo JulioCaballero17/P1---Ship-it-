@@ -32,6 +32,7 @@ La de la P2 (Codec Wars & the Monster API) está en [`P2/`](P2/README.md).
 | `POST /video/histogram` | El vídeo (escalado a 640x360 sin deformar) con su histograma Y, U, V al lado (filtro `histogram`; siempre se mide en YUV, aunque la entrada sea RGB). Tiene que procesarse en < 30 s (~40 s de vídeo a 320x180) | vídeo (máx. 100 MB) | MP4 896x360 (H.264, sin audio) |
 | `POST /video/gop` | Explorador de GOP: tipo (I/P/B) y tamaño de cada fotograma con `ffprobe -show_frames`, la secuencia como texto (`"IBBP..."`) y un resumen (número y tamaño medio de I, P y B, posiciones de los I y longitud de cada GOP) | vídeo (máx. 100 MB) | JSON |
 | `POST /video/gop-encode` | Recodifica el vídeo con `libx264`, GOP máximo `g` y hasta `bf` fotogramas B seguidos, con `-sc_threshold 0` (los I salen solo cada `g`). Tiene que codificarse en < 30 s (20 s de BBB tardan ~3 s en Docker) | vídeo (máx. 100 MB) + `g` (1..600) + `bf` (0..16) | MP4 (H.264 + AAC) |
+| `POST /video/convert` | Convierte el vídeo a VP8, VP9, H.265 o AV1 al bitrate pedido. Tiene que codificarse en < 30 s (20 s de BBB a 320x180 tardan 4–8 s en Docker) | vídeo (máx. 100 MB) + `codec` (`vp8`, `vp9`, `h265` o `av1`) + `bitrate` en kb/s (50..8000, por defecto 500) | WebM (Opus); H.265, en MP4 (AAC) |
 
 La documentación interactiva (Swagger) está en **http://localhost:8000/docs**: desde ahí se puede probar todo sin escribir ningún comando.
 
