@@ -28,6 +28,20 @@ entorno ``FFMPEG_MODE``:
     4. La API espera a que aparezca ``.done`` o ``.err`` (como mucho
        ``FFMPEG_TIMEOUT`` segundos) y borra todos sus archivos de la cola.
 
+S2, ex4: ``ffprobe``. :func:`run_ffprobe` ejecuta ``ffprobe`` con el
+mismo mecanismo y devuelve su **stdout** (p. ej. el JSON de
+``-print_format json``). En ``volume`` el protocolo es el mismo con dos
+cambios:
+
+- El trabajo se llama ``<id>.probe`` (en vez de ``<id>.job``). La
+  extensión es lo ÚNICO que elige el programa, y el worker solo conoce
+  dos: ``.job`` -> ``ffmpeg``, ``.probe`` -> ``ffprobe`` (lista blanca;
+  nada del contenido del archivo decide qué se ejecuta).
+- Si ffprobe acaba bien, el worker deja el stdout en ``<id>.out``
+  (temporal + ``mv``) ANTES de dejar ``<id>.done``. Así, cuando la API ve
+  el ``.done``, el ``.out`` ya está completo. La API lo lee y lo borra
+  con los demás archivos en la limpieza.
+
 Decisión: la lista ``args`` NO lleva ``"ffmpeg"`` delante. Son solo los
 argumentos; el programa lo pone quien ejecuta (``run_ffmpeg`` en local, el
 worker en ``volume``). Así el archivo de trabajo no puede elegir qué
@@ -80,6 +94,9 @@ SUBCARPETA_TRABAJO = "work"
 INTERVALO_ESPERA = 0.05
 # Cuántas líneas del final del stderr se ponen en el mensaje de error.
 LINEAS_STDERR = 5
+# Programas que se pueden ejecutar y la extensión de su archivo de
+# trabajo en la cola (la misma tabla está en ffmpeg/worker.sh).
+EXTENSION_TRABAJO = {"ffmpeg": "job", "ffprobe": "probe"}
 
 
 class FFmpegError(RuntimeError):
@@ -162,15 +179,16 @@ def _ultimas_lineas(texto: str) -> str:
     return "\n".join(texto.strip().splitlines()[-LINEAS_STDERR:])
 
 
-def _mensaje_fallo(codigo: int, contexto: str, stderr: str) -> str:
-    """Mensaje de error de ffmpeg, igual en los dos modos.
+def _mensaje_fallo(codigo: int, contexto: str, stderr: str,
+                   programa: str = "ffmpeg") -> str:
+    """Mensaje de error de ffmpeg (o ffprobe), igual en los dos modos.
 
     Con ``contexto`` queda igual que el que daban resize.py y chroma.py
     en el ex4, p. ej. ``ffmpeg falló (código 1) al redimensionar a -> b:``
     seguido del final del stderr.
     """
     donde = f" {contexto}" if contexto else ""
-    return (f"ffmpeg falló (código {codigo}){donde}:\n"
+    return (f"{programa} falló (código {codigo}){donde}:\n"
             f"{_ultimas_lineas(stderr)}")
 
 
@@ -226,30 +244,79 @@ def run_ffmpeg(args: list[str], *, context: str = "") -> None:
             está instalado (lo lanza ``subprocess.run`` y se deja pasar;
             el router lo convierte en un 500).
     """
+    _ejecutar("ffmpeg", args, context)
+
+
+def run_ffprobe(args: list[str], *, context: str = "") -> str:
+    """Ejecuta ``ffprobe`` con ``args`` y devuelve lo que escribe en stdout.
+
+    Igual que :func:`run_ffmpeg` (mismas validaciones, mismos modos y
+    mismos errores), pero el programa es ``ffprobe`` y se devuelve su
+    salida estándar. En modo ``volume`` el trabajo va como ``<id>.probe``
+    y el worker deja el stdout en ``<id>.out`` (ver el docstring del
+    módulo).
+
+    Args:
+        args: Argumentos de ffprobe SIN el ``"ffprobe"`` delante, por
+            ejemplo ``["-v", "error", "-print_format", "json",
+            "-show_format", "-show_streams", "entrada"]``.
+        context: Texto opcional para el mensaje de error.
+
+    Returns:
+        El stdout de ffprobe como ``str`` (UTF-8).
+
+    Raises:
+        TypeError, ValueError: Como en :func:`run_ffmpeg`.
+        FFmpegError: Si ffprobe termina con un código distinto de 0 (por
+            ejemplo, un archivo que no es multimedia). El mensaje empieza
+            por ``ffprobe falló (código N)``.
+        FFmpegTimeoutError: (modo ``volume``) si el worker no responde.
+        FileNotFoundError: (modo ``local``) si ``ffprobe`` no está
+            instalado.
+    """
+    return _ejecutar("ffprobe", args, context)
+
+
+def _ejecutar(programa: str, args: list[str], contexto: str) -> str:
+    """Valida los argumentos y ejecuta ``programa`` en el modo que toque.
+
+    Returns:
+        El stdout del programa ("" para ffmpeg en modo ``volume``: el
+        worker lo tira porque nadie lo usa).
+    """
     args = list(args)
     _validar_argumentos(args)
     if get_mode() == "volume":
-        _run_volume(args, context)
-    else:
-        _run_local(args, context)
+        return _run_volume(args, contexto, programa)
+    return _run_local(args, contexto, programa)
 
 
-def _run_local(args: list[str], contexto: str) -> None:
-    """Modo ``local``: ejecuta ffmpeg aquí mismo con ``subprocess.run``."""
+def _run_local(args: list[str], contexto: str,
+               programa: str = "ffmpeg") -> str:
+    """Modo ``local``: ejecuta el programa aquí mismo con
+    ``subprocess.run`` y devuelve su stdout."""
     # Comando como lista (sin shell): cada elemento es un argumento, así no
     # hay problemas con espacios en las rutas ni inyección de comandos.
-    cmd = ["ffmpeg", *args]
+    cmd = [programa, *args]
     # capture_output=True guarda stdout/stderr en vez de llenar la terminal,
-    # y text=True los devuelve como str (para el mensaje de error).
+    # y text=True los devuelve como str (para el mensaje de error y, con
+    # ffprobe, para devolver el JSON).
     resultado = subprocess.run(cmd, capture_output=True, text=True)
-    # 0 = todo bien; cualquier otro código es un fallo de ffmpeg.
+    # 0 = todo bien; cualquier otro código es un fallo del programa.
     if resultado.returncode != 0:
         raise FFmpegError(_mensaje_fallo(resultado.returncode, contexto,
-                                         resultado.stderr))
+                                         resultado.stderr, programa))
+    return resultado.stdout
 
 
-def _run_volume(args: list[str], contexto: str) -> None:
-    """Modo ``volume``: deja el trabajo en la cola y espera al worker."""
+def _run_volume(args: list[str], contexto: str,
+                programa: str = "ffmpeg") -> str:
+    """Modo ``volume``: deja el trabajo en la cola y espera al worker.
+
+    Returns:
+        Con ``ffprobe``, el contenido de ``<id>.out`` (su stdout); con
+        ``ffmpeg``, ``""``.
+    """
     timeout = get_timeout()
     cola = get_shared_dir() / SUBCARPETA_COLA
     # La cola puede no existir aún (volumen recién creado): la creamos.
@@ -259,11 +326,14 @@ def _run_volume(args: list[str], contexto: str) -> None:
     # Id único por trabajo (32 caracteres hexadecimales, sin "/" ni
     # espacios): dos peticiones a la vez nunca chocan.
     id_trabajo = uuid.uuid4().hex
-    temporal = cola / f"{id_trabajo}.job.tmp"   # el worker lo ignora
-    trabajo = cola / f"{id_trabajo}.job"         # el worker busca *.job
+    # .job (ffmpeg) o .probe (ffprobe): es lo que elige el programa.
+    ext = EXTENSION_TRABAJO[programa]
+    temporal = cola / f"{id_trabajo}.{ext}.tmp"  # el worker lo ignora
+    trabajo = cola / f"{id_trabajo}.{ext}"       # el worker lo busca
     en_curso = cola / f"{id_trabajo}.running"    # lo crea el worker (mv)
     hecho = cola / f"{id_trabajo}.done"          # resultado: bien
     fallo = cola / f"{id_trabajo}.err"           # resultado: mal
+    salida = cola / f"{id_trabajo}.out"          # stdout de ffprobe
 
     # Un argumento por línea, y la última línea también acaba en "\n"
     # (así el "read" del worker la lee como cualquier otra).
@@ -291,14 +361,28 @@ def _run_volume(args: list[str], contexto: str) -> None:
             )
         codigo, stderr = resultado
         if codigo != 0:
-            raise FFmpegError(_mensaje_fallo(codigo, contexto, stderr))
+            raise FFmpegError(_mensaje_fallo(codigo, contexto, stderr,
+                                             programa))
+        if programa != "ffprobe":
+            return ""
+        # El worker deja el .out ANTES del .done, así que si hay .done
+        # el .out ya está completo. Si faltara (no debería pasar), es un
+        # fallo del worker, no del archivo del cliente.
+        try:
+            return salida.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            raise FFmpegError(
+                f"el worker no ha dejado la salida de ffprobe "
+                f"({salida.name}){' ' + contexto if contexto else ''}"
+            ) from None
     finally:
         # 3) Limpieza SIEMPRE (bien, mal o timeout): la cola queda vacía.
         #    - .job: si nadie lo reclamó, así el worker ya no lo procesa.
         #    - .running: si hubo timeout, el worker verá que ya no existe
         #      al acabar y tirará el resultado en vez de dejarlo huérfano.
         #    missing_ok=True: no pasa nada si el archivo ya no está.
-        for ruta in (temporal, trabajo, en_curso, hecho, fallo):
+        #    - .out: la salida de ffprobe, ya leída (o sin leer si falló).
+        for ruta in (temporal, trabajo, en_curso, hecho, fallo, salida):
             ruta.unlink(missing_ok=True)
 
 

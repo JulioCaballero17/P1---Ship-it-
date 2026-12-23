@@ -8,6 +8,7 @@ endpoints:
 - ``/image/...`` -> ``app/routers/image.py``
 - ``/jpeg/...``  -> ``app/routers/jpeg.py``
 - ``/battle``    -> ``app/routers/battle.py`` (ejercicio 6)
+- ``/video/...`` -> ``app/routers/video.py`` (S2, desde el ex2)
 
 Para arrancarla en local (desde la raíz del repo)::
 
@@ -25,7 +26,7 @@ Fuentes:
 from fastapi import FastAPI
 
 from app.limites import LimiteCuerpo
-from app.routers import battle, color, image, jpeg
+from app.routers import battle, color, image, jpeg, video
 
 # Instancia principal de la aplicación. uvicorn busca esta variable
 # cuando le decimos "app.main:app" (paquete app -> módulo main -> variable
@@ -41,7 +42,8 @@ app = FastAPI(
     ),
 )
 
-# Ejercicio 10 (AI_ATTACKS.md): ningún cuerpo de petición de más de 20 MB.
+# Ejercicio 10 (AI_ATTACKS.md): ningún cuerpo de petición de más de 20 MB
+# (100 MB en /video/, desde el ex5 del S2: ver app/limites.py).
 # Es un middleware: se ejecuta ANTES que cualquier endpoint, así que un
 # archivo enorme se corta sin llegar a guardarse ni a leerse entero.
 # https://fastapi.tiangolo.com/advanced/middleware/
@@ -80,3 +82,5 @@ app.include_router(color.router)
 app.include_router(image.router)
 app.include_router(jpeg.router)
 app.include_router(battle.router)
+# S2 (MPEG-4 Lab): endpoints de vídeo, a partir del ex2.
+app.include_router(video.router)
