@@ -3,7 +3,8 @@
 ``POST /video/bbb-container`` (ex5), ``POST /video/tracks`` (ex6),
 ``POST /video/motion-vectors`` (ex7), ``POST /video/histogram`` (ex8),
 ``POST /video/gop`` y ``POST /video/gop-encode`` (ex9). De la P2:
-``POST /video/convert`` (ex2) y ``POST /video/ladder`` (ex4).
+``POST /video/convert`` (ex2), ``POST /video/ladder`` (ex4) y
+``POST /video/hls`` (ex5).
 
 Aquí irán todos los endpoints de vídeo del S2. Igual que ``image.py``, el
 router no monta comandos de ffmpeg (eso es ``services/video_resize.py`` y
@@ -52,6 +53,9 @@ pedido (``services/video_convert.py``). Usa ``_procesar_video`` con el
 contenedor de cada códec: WebM, salvo H.265, que va en MP4.
 ``/video/ladder`` (P2, ex4) devuelve un ZIP con el vídeo en 1080p, 720p,
 480p y 360p, sin ampliar nunca (``services/video_ladder.py``).
+``/video/hls`` (P2, ex5) hace esa misma ladder, la empaqueta en HLS
+(``services/video_hls.py``) y devuelve dónde verla. La sirve
+``app/routers/stream.py``.
 
 Límites (punto abierto de ``CLAUDE.md``; en el ex2 se mantuvieron los de
 las imágenes y en el ex5 se añadió uno propio para el tamaño):
@@ -101,8 +105,8 @@ from fastapi import (APIRouter, Depends, File, Form, HTTPException,
 from fastapi.responses import Response
 
 from app.limites import limitar_concurrencia
-from app.schemas import (ChromaMode, VideoCodec, VideoGopOut, VideoInfoOut,
-                         VideoTracksOut)
+from app.schemas import (ChromaMode, StreamOut, VideoCodec, VideoGopOut,
+                         VideoInfoOut, VideoTracksOut)
 from services.ffmpeg_runner import (FFmpegError, FFmpegTimeoutError,
                                     ffmpeg_work_dir)
 from services.video_chroma import change_video_chroma
@@ -112,6 +116,7 @@ from services.video_container import (InicioFueraDelVideoError,
 from services.video_convert import CODECS, convert_video
 from services.video_gop import SinFotogramasError, analyze_gop, encode_gop
 from services.video_histogram import draw_yuv_histogram
+from services.video_hls import MASTER, make_stream
 from services.video_info import SinPistaDeVideoError, get_video_info
 from services.video_ladder import make_ladder_zip
 from services.video_motion import draw_motion_vectors
@@ -785,3 +790,29 @@ def ladder_video_endpoint(
     """
     return _procesar_video(file, make_ladder_zip, "crear la ladder",
                            extension="zip", media_type="application/zip")
+
+
+@router.post("/hls", response_model=StreamOut)
+def hls_video_endpoint(
+    file: Annotated[UploadFile, File(description="Vídeo original (MP4, MKV, "
+                                                 "MOV...), a ser posible en "
+                                                 "1080p.")],
+) -> dict:
+    """Crea la encoding ladder, la empaqueta en HLS y la deja lista para
+    verla en ``player_url``. Se conservan los 5 últimos streams.
+
+    Args:
+        file: Vídeo subido (como mucho 100 MB, pero tiene que codificarse
+            en menos de 300 s).
+
+    Returns:
+        dict: El stream, con la forma de ``StreamOut``.
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
+            si ffmpeg falla, no está instalado o el worker no responde.
+    """
+    stream = _con_video(file, make_stream, "crear el stream")
+    return {**stream,
+            "master_url": f"/streams/{stream['id']}/{MASTER}",
+            "player_url": f"/player?id={stream['id']}"}
