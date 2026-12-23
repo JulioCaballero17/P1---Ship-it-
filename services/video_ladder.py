@@ -3,12 +3,13 @@
 ======  ========  ==================  ============
 Alto    Bitrate   Máximo (maxrate)    Búfer
 ======  ========  ==================  ============
-1080p   5000 kb/s  5500 kb/s          10000 kb
-720p    2800 kb/s  3080 kb/s           5600 kb
-480p    1400 kb/s  1540 kb/s           2800 kb
-360p     800 kb/s   880 kb/s           1600 kb
+1080p   4000 kb/s  4400 kb/s           8000 kb
+720p    1800 kb/s  1980 kb/s           3600 kb
+480p     800 kb/s   880 kb/s           1600 kb
+360p     350 kb/s   385 kb/s            700 kb
 ======  ========  ==================  ============
 
+Cada resolución está en un bitrate donde es la que más VMAF da (o empata).
 La justificación, con medidas, está en ``P2/ex4/README.md``. Nunca se amplía:
 los peldaños más altos que el original no se hacen.
 
@@ -118,8 +119,8 @@ class Ladder:
         return carpeta / f"{peldano.nombre}.{self.codec.extension}"
 
 
-LADDER = Ladder(H264, (Peldano(1080, 5000), Peldano(720, 2800),
-                       Peldano(480, 1400), Peldano(360, 800)))
+LADDER = Ladder(H264, (Peldano(1080, 4000), Peldano(720, 1800),
+                       Peldano(480, 800), Peldano(360, 350)))
 
 
 def encode_ladder(input_path: str | Path, output_dir: str | Path,

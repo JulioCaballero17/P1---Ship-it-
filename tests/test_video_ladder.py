@@ -32,7 +32,7 @@ def test_nunca_amplia(alto, esperados):
     original (en par) con el bitrate más bajo."""
     peldanos = LADDER.para(alto).peldanos
     assert [p.alto for p in peldanos] == esperados
-    assert peldanos[-1].kbps == 800
+    assert peldanos[-1].kbps == 350
 
 
 def test_ladder_de_mayor_a_menor():
@@ -91,5 +91,5 @@ def test_real_zip_con_resumen(tmp_path):
         assert archivo.namelist() == ["96p.mp4", "ladder.json"]
         resumen = json.loads(archivo.read("ladder.json"))
         assert resumen["renditions"] == [{
-            "file": "96p.mp4", "height": 96, "target_kbps": 800,
+            "file": "96p.mp4", "height": 96, "target_kbps": 350,
             "size_bytes": archivo.getinfo("96p.mp4").file_size}]
