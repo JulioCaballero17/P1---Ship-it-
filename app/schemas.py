@@ -413,3 +413,25 @@ class VideoGopOut(BaseModel):
                           examples=["IPPPPPPPPPPPIPPP"])
     frames: list[GopFrameOut] = Field(description="Los fotogramas.")
     summary: GopSummaryOut = Field(description="Resumen por tipo y GOPs.")
+
+
+# --- POST /video/hls (P2, ex5) -----------------------------------------------
+
+class RenditionOut(BaseModel):
+    """Una versión de la ladder dentro de un stream."""
+
+    name: str = Field(description="Nombre.", examples=["720p"])
+    height: int = Field(description="Alto en píxeles.", examples=[720])
+    target_kbps: int = Field(description="Bitrate pedido, en kb/s.",
+                             examples=[1800])
+
+
+class StreamOut(BaseModel):
+    """Respuesta de ``POST /video/hls``: el stream y dónde verlo."""
+
+    id: str = Field(description="Id del stream.",
+                    examples=["0b0f1c2d3e4f5a6b7c8d9e0f1a2b3c4d"])
+    master_url: str = Field(description="Ruta de la playlist maestra.")
+    player_url: str = Field(description="Ruta del reproductor.")
+    renditions: list[RenditionOut] = Field(
+        description="Versiones, de mayor a menor.")

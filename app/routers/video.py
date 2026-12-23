@@ -3,7 +3,8 @@
 ``POST /video/bbb-container`` (ex5), ``POST /video/tracks`` (ex6),
 ``POST /video/motion-vectors`` (ex7), ``POST /video/histogram`` (ex8),
 ``POST /video/gop`` y ``POST /video/gop-encode`` (ex9). De la P2:
-``POST /video/convert`` (ex2) y ``POST /video/ladder`` (ex4).
+``POST /video/convert`` (ex2), ``POST /video/ladder`` (ex4) y
+``POST /video/hls`` (ex5).
 
 Aquí irán todos los endpoints de vídeo del S2. Igual que ``image.py``, el
 router no monta comandos de ffmpeg (eso es ``services/video_resize.py`` y
@@ -52,6 +53,9 @@ pedido (``services/video_convert.py``). Usa ``_procesar_video`` con el
 contenedor de cada códec: WebM, salvo H.265, que va en MP4.
 ``/video/ladder`` (P2, ex4) devuelve un ZIP con el vídeo en 1080p, 720p,
 480p y 360p, sin ampliar nunca (``services/video_ladder.py``).
+``/video/hls`` (P2, ex5) hace esa misma ladder, la empaqueta en HLS
+(``services/video_hls.py``) y devuelve dónde verla. La sirve
+``app/routers/stream.py``.
 
 Límites (punto abierto de ``CLAUDE.md``; en el ex2 se mantuvieron los de
 las imágenes y en el ex5 se añadió uno propio para el tamaño):
@@ -101,8 +105,8 @@ from fastapi import (APIRouter, Depends, File, Form, HTTPException,
 from fastapi.responses import Response
 
 from app.limites import limitar_concurrencia
-from app.schemas import (ChromaMode, VideoCodec, VideoGopOut, VideoInfoOut,
-                         VideoTracksOut)
+from app.schemas import (ChromaMode, StreamOut, VideoCodec, VideoGopOut,
+                         VideoInfoOut, VideoTracksOut)
 from services.ffmpeg_runner import (FFmpegError, FFmpegTimeoutError,
                                     ffmpeg_work_dir)
 from services.video_chroma import change_video_chroma
@@ -112,6 +116,7 @@ from services.video_container import (InicioFueraDelVideoError,
 from services.video_convert import CODECS, convert_video
 from services.video_gop import SinFotogramasError, analyze_gop, encode_gop
 from services.video_histogram import draw_yuv_histogram
+from services.video_hls import MASTER, make_stream
 from services.video_info import SinPistaDeVideoError, get_video_info
 from services.video_ladder import make_ladder_zip
 from services.video_motion import draw_motion_vectors
@@ -236,24 +241,20 @@ def _error_500(error: Exception, accion: str) -> HTTPException:
     return HTTPException(status_code=500, detail=detalle)
 
 
-def _procesar_video(file: UploadFile,
-                    procesar: Callable[[Path, Path], object],
-                    accion: str, extension: str = "mp4",
-                    media_type: str = "video/mp4") -> Response:
-    """Flujo común de los endpoints de vídeo: leer, comprobar, procesar
-    con ffmpeg y devolver el vídeo (MP4 si no se dice otra cosa).
+def _con_video[T](file: UploadFile, usar: Callable[[Path], T],
+                  accion: str) -> T:
+    """Flujo común de los endpoints que codifican: leer, comprobar que es
+    un vídeo y hacer algo con él en una carpeta temporal.
 
     Args:
         file: Vídeo subido.
-        procesar: Función ``(entrada, salida)`` del service que escribe el
-            vídeo en ``salida``.
-        accion: Qué hace ``procesar``, para el mensaje del 500.
-        extension: Extensión de la salida, sin punto: con ella ffmpeg
-            elige el contenedor.
-        media_type: Tipo MIME de la respuesta.
+        usar: Función que recibe la ruta del vídeo guardado y devuelve el
+            resultado. Puede escribir en su carpeta, que se borra al
+            acabar.
+        accion: Qué hace ``usar``, para el mensaje del 500.
 
     Returns:
-        Response: El vídeo, con ``media_type``.
+        Lo que devuelva ``usar``.
 
     Raises:
         HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
@@ -264,11 +265,9 @@ def _procesar_video(file: UploadFile,
         raise HTTPException(status_code=400, detail="El archivo está vacío.")
 
     with ffmpeg_work_dir() as carpeta:
-        # Nombres fijos, nunca el del cliente. La entrada no lleva
-        # extensión: ffmpeg detecta el formato mirando el contenido. La
-        # salida sí (.mp4 -> contenedor MP4).
+        # Nombre fijo, nunca el del cliente, y sin extensión: ffmpeg
+        # detecta el formato mirando el contenido.
         entrada = carpeta / "entrada"
-        salida = carpeta / f"salida.{extension}"
         entrada.write_bytes(datos)
 
         # 1) ¿Es un vídeo? Un FFmpegError aquí es culpa del archivo -> 400.
@@ -285,13 +284,39 @@ def _procesar_video(file: UploadFile,
 
         # 2) Procesar. Aquí cualquier fallo es un 500.
         try:
-            procesar(entrada, salida)
+            return usar(entrada)
         except (FFmpegError, FileNotFoundError) as error:
             raise _error_500(error, accion)
 
-        # Leer DENTRO del "with": al salir, la carpeta se borra.
-        video = salida.read_bytes()
-    return Response(content=video, media_type=media_type)
+
+def _procesar_video(file: UploadFile,
+                    procesar: Callable[[Path, Path], object],
+                    accion: str, extension: str = "mp4",
+                    media_type: str = "video/mp4") -> Response:
+    """``_con_video`` para los endpoints que devuelven un archivo.
+
+    Args:
+        file: Vídeo subido.
+        procesar: Función ``(entrada, salida)`` del service que escribe el
+            vídeo en ``salida``.
+        accion: Qué hace ``procesar``, para el mensaje del 500.
+        extension: Extensión de la salida, sin punto: con ella ffmpeg
+            elige el contenedor.
+        media_type: Tipo MIME de la respuesta.
+
+    Returns:
+        Response: El vídeo, con ``media_type``.
+
+    Raises:
+        HTTPException: Las de :func:`_con_video`.
+    """
+    def usar(entrada: Path) -> bytes:
+        salida = entrada.with_name(f"salida.{extension}")
+        procesar(entrada, salida)
+        return salida.read_bytes()
+
+    return Response(content=_con_video(file, usar, accion),
+                    media_type=media_type)
 
 
 def _analizar_con_ffprobe(file: UploadFile,
@@ -765,3 +790,29 @@ def ladder_video_endpoint(
     """
     return _procesar_video(file, make_ladder_zip, "crear la ladder",
                            extension="zip", media_type="application/zip")
+
+
+@router.post("/hls", response_model=StreamOut)
+def hls_video_endpoint(
+    file: Annotated[UploadFile, File(description="Vídeo original (MP4, MKV, "
+                                                 "MOV...), a ser posible en "
+                                                 "1080p.")],
+) -> dict:
+    """Crea la encoding ladder, la empaqueta en HLS y la deja lista para
+    verla en ``player_url``. Se conservan los 5 últimos streams.
+
+    Args:
+        file: Vídeo subido (como mucho 100 MB, pero tiene que codificarse
+            en menos de 300 s).
+
+    Returns:
+        dict: El stream, con la forma de ``StreamOut``.
+
+    Raises:
+        HTTPException: 400 si el archivo está vacío o no es un vídeo; 500
+            si ffmpeg falla, no está instalado o el worker no responde.
+    """
+    stream = _con_video(file, make_stream, "crear el stream")
+    return {**stream,
+            "master_url": f"/streams/{stream['id']}/{MASTER}",
+            "player_url": f"/player?id={stream['id']}"}

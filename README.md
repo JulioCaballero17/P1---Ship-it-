@@ -34,6 +34,9 @@ La de la P2 (Codec Wars & the Monster API) está en [`P2/`](P2/README.md).
 | `POST /video/gop-encode` | Recodifica el vídeo con `libx264`, GOP máximo `g` y hasta `bf` fotogramas B seguidos, con `-sc_threshold 0` (los I salen solo cada `g`). Tiene que codificarse en < 30 s (20 s de BBB tardan ~3 s en Docker) | vídeo (máx. 100 MB) + `g` (1..600) + `bf` (0..16) | MP4 (H.264 + AAC) |
 | `POST /video/convert` | Convierte el vídeo a VP8, VP9, H.265 o AV1 al bitrate pedido. Tiene que codificarse en < 300 s (20 s de BBB a 320x180 tardan 4–8 s en Docker) | vídeo (máx. 100 MB) + `codec` (`vp8`, `vp9`, `h265` o `av1`) + `bitrate` en kb/s (50..8000, por defecto 500) | WebM (Opus); H.265, en MP4 (AAC) |
 | `POST /video/ladder` | Encoding ladder: el vídeo en 1080p, 720p, 480p y 360p (H.264, un fotograma I cada 2 s), sin ampliar nunca. Tiene que codificarse en < 300 s | vídeo (máx. 100 MB) | ZIP con los MP4 y `ladder.json` |
+| `POST /video/hls` | La misma ladder, empaquetada en HLS con trozos de 2 s y lista para ver en streaming. Se guardan los 5 últimos streams | vídeo (máx. 100 MB) | JSON con `master_url` y `player_url` |
+| `GET /player` | Reproductor web con calidad automática y conexión simulada. `?id=` elige el stream; sin él, el último | nada | página web |
+| `GET /streams` y `GET /streams/{id}/{ruta}` | Lista de streams, y sus playlists y trozos. `?kbps=` los envía a esa velocidad | nada | JSON, `.m3u8` o `.ts` |
 
 La documentación interactiva (Swagger) está en **http://localhost:8000/docs**: desde ahí se puede probar todo sin escribir ningún comando.
 

@@ -26,7 +26,7 @@ Fuentes:
 from fastapi import FastAPI
 
 from app.limites import LimiteCuerpo
-from app.routers import battle, color, image, jpeg, video
+from app.routers import battle, color, image, jpeg, stream, video
 
 # Instancia principal de la aplicación. uvicorn busca esta variable
 # cuando le decimos "app.main:app" (paquete app -> módulo main -> variable
@@ -84,3 +84,5 @@ app.include_router(jpeg.router)
 app.include_router(battle.router)
 # S2 (MPEG-4 Lab): endpoints de vídeo, a partir del ex2.
 app.include_router(video.router)
+# P2, ex5: streams HLS y reproductor.
+app.include_router(stream.router)
