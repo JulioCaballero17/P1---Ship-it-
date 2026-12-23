@@ -12,3 +12,4 @@ Entrega de la P2, un ejercicio por carpeta.
 | [6 – GUI](ex6/README.md) | a working demo |
 | [7 – La IA escribe y la IA revisa](ex7/README.md) | link to the PR with the AI review + your justified decision |
 | [8 – Refactor con IA](ex8/README.md) | `git diff --stat` + a metrics table |
+| [9 – Evaluación de la IA](../AI_EVALUATION.md) | `AI_EVALUATION.md` with real cases |
