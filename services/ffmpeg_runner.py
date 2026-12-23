@@ -305,7 +305,8 @@ def run_ffmpeg(args: list[str], *, context: str = "",
     _ejecutar("ffmpeg", args, context, largo)
 
 
-def run_ffprobe(args: list[str], *, context: str = "") -> str:
+def run_ffprobe(args: list[str], *, context: str = "",
+                largo: bool = False) -> str:
     """Ejecuta ``ffprobe`` con ``args`` y devuelve lo que escribe en stdout.
 
     Igual que :func:`run_ffmpeg` (mismas validaciones, mismos modos y
@@ -319,6 +320,7 @@ def run_ffprobe(args: list[str], *, context: str = "") -> str:
             ejemplo ``["-v", "error", "-print_format", "json",
             "-show_format", "-show_streams", "entrada"]``.
         context: Texto opcional para el mensaje de error.
+        largo: Como en :func:`run_ffmpeg`.
 
     Returns:
         El stdout de ffprobe como ``str`` (UTF-8).
@@ -332,7 +334,7 @@ def run_ffprobe(args: list[str], *, context: str = "") -> str:
         FileNotFoundError: (modo ``local``) si ``ffprobe`` no está
             instalado.
     """
-    return _ejecutar("ffprobe", args, context)
+    return _ejecutar("ffprobe", args, context, largo)
 
 
 def _ejecutar(programa: str, args: list[str], contexto: str,
@@ -345,7 +347,7 @@ def _ejecutar(programa: str, args: list[str], contexto: str,
     """
     args = list(args)
     archivo = _progreso.get()
-    if largo and archivo is not None:
+    if programa == "ffmpeg" and largo and archivo is not None:
         args = ["-progress", str(archivo), *args]
     _validar_argumentos(args)
     if get_mode() == "volume":

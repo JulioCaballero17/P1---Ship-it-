@@ -20,7 +20,7 @@ app/                    la API: solo HTTP
 services/               la lógica, sin nada de HTTP
   ffmpeg_runner.py      ÚNICO sitio que ejecuta ffmpeg y ffprobe
   resize.py chroma.py   imágenes, con ffmpeg
-  video_*.py            vídeo, uno por endpoint (resize, chroma, info, container, tracks, motion, histogram, gop, convert, ladder, hls)
+  video_*.py            vídeo, uno por endpoint (resize, chroma, info, container, tracks, motion, histogram, gop, convert, ladder, hls, loudness)
   jobs.py               cola de trabajos en segundo plano, con progreso
   color, dct, zigzag, rle, mini_jpeg, metrics, battle, dwt (.py)   numpy/Pillow, sin ffmpeg
 ffmpeg/                 Dockerfile (Alpine) y worker.sh del contenedor de FFmpeg
