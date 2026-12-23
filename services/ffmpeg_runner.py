@@ -84,6 +84,8 @@ from pathlib import Path
 MODO_POR_DEFECTO = "local"
 CARPETA_COMPARTIDA_POR_DEFECTO = "/data"
 TIMEOUT_POR_DEFECTO = 30.0
+# P2, ex4: para los trabajos que se sabe que son largos (1080p, ladder).
+TIMEOUT_LARGO_POR_DEFECTO = 300.0
 # Modos que entiende run_ffmpeg.
 MODOS = ("local", "volume")
 # Subcarpetas dentro de FFMPEG_SHARED_DIR: la cola de trabajos (la misma
@@ -150,16 +152,25 @@ def get_shared_dir() -> Path:
                                CARPETA_COMPARTIDA_POR_DEFECTO))
 
 
-def get_timeout() -> float:
-    """Devuelve cuántos segundos se espera al worker (``FFMPEG_TIMEOUT``).
+def get_timeout(largo: bool = False) -> float:
+    """Devuelve cuántos segundos se espera al worker.
+
+    Args:
+        largo: Si es ``True``, el límite de los trabajos largos
+            (``FFMPEG_TIMEOUT_LARGO``, por defecto 300); si no, el normal
+            (``FFMPEG_TIMEOUT``, por defecto 30).
 
     Returns:
-        Los segundos (por defecto 30). Acepta decimales, p. ej. ``"0.5"``.
+        Los segundos. Acepta decimales, p. ej. ``"0.5"``.
 
     Raises:
         ValueError: Si no es un número mayor que 0.
     """
-    texto = os.environ.get("FFMPEG_TIMEOUT", str(TIMEOUT_POR_DEFECTO))
+    if largo:
+        variable, defecto = "FFMPEG_TIMEOUT_LARGO", TIMEOUT_LARGO_POR_DEFECTO
+    else:
+        variable, defecto = "FFMPEG_TIMEOUT", TIMEOUT_POR_DEFECTO
+    texto = os.environ.get(variable, str(defecto))
     try:
         segundos = float(texto)
     except ValueError:
@@ -168,7 +179,7 @@ def get_timeout() -> float:
     # NaN da False).
     if not segundos > 0:
         raise ValueError(
-            f"FFMPEG_TIMEOUT no válido: {texto!r} (tiene que ser un número "
+            f"{variable} no válido: {texto!r} (tiene que ser un número "
             f"de segundos mayor que 0)"
         )
     return segundos
@@ -219,7 +230,8 @@ def _validar_argumentos(args: list[str]) -> None:
             )
 
 
-def run_ffmpeg(args: list[str], *, context: str = "") -> None:
+def run_ffmpeg(args: list[str], *, context: str = "",
+               largo: bool = False) -> None:
     """Ejecuta ``ffmpeg`` con ``args`` en local o a través del worker.
 
     El modo lo decide ``FFMPEG_MODE`` (ver el docstring del módulo).
@@ -230,6 +242,9 @@ def run_ffmpeg(args: list[str], *, context: str = "") -> None:
             "salida.png"]``.
         context: Texto opcional que se añade al mensaje de error para saber
             qué se estaba haciendo (p. ej. ``"al redimensionar a -> b"``).
+        largo: Si es ``True``, en modo ``volume`` se espera al worker
+            ``FFMPEG_TIMEOUT_LARGO`` segundos en vez de
+            ``FFMPEG_TIMEOUT``. En modo ``local`` no cambia nada.
 
     Raises:
         TypeError, ValueError: Si un argumento no es ``str`` o contiene un
@@ -244,7 +259,7 @@ def run_ffmpeg(args: list[str], *, context: str = "") -> None:
             está instalado (lo lanza ``subprocess.run`` y se deja pasar;
             el router lo convierte en un 500).
     """
-    _ejecutar("ffmpeg", args, context)
+    _ejecutar("ffmpeg", args, context, largo)
 
 
 def run_ffprobe(args: list[str], *, context: str = "") -> str:
@@ -277,7 +292,8 @@ def run_ffprobe(args: list[str], *, context: str = "") -> str:
     return _ejecutar("ffprobe", args, context)
 
 
-def _ejecutar(programa: str, args: list[str], contexto: str) -> str:
+def _ejecutar(programa: str, args: list[str], contexto: str,
+              largo: bool = False) -> str:
     """Valida los argumentos y ejecuta ``programa`` en el modo que toque.
 
     Returns:
@@ -287,7 +303,7 @@ def _ejecutar(programa: str, args: list[str], contexto: str) -> str:
     args = list(args)
     _validar_argumentos(args)
     if get_mode() == "volume":
-        return _run_volume(args, contexto, programa)
+        return _run_volume(args, contexto, programa, largo)
     return _run_local(args, contexto, programa)
 
 
@@ -316,14 +332,14 @@ def _run_local(args: list[str], contexto: str,
 
 
 def _run_volume(args: list[str], contexto: str,
-                programa: str = "ffmpeg") -> str:
+                programa: str = "ffmpeg", largo: bool = False) -> str:
     """Modo ``volume``: deja el trabajo en la cola y espera al worker.
 
     Returns:
         Con ``ffprobe``, el contenido de ``<id>.out`` (su stdout); con
         ``ffmpeg``, ``""``.
     """
-    timeout = get_timeout()
+    timeout = get_timeout(largo)
     cola = get_shared_dir() / SUBCARPETA_COLA
     # La cola puede no existir aún (volumen recién creado): la creamos.
     # El worker hace lo mismo con "mkdir -p"; da igual quién llegue antes.
