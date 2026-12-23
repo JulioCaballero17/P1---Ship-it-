@@ -17,7 +17,6 @@ Fuentes:
       https://docs.pytest.org/en/stable/how-to/parametrize.html
 """
 
-import shutil
 import subprocess
 from pathlib import Path
 from unittest import mock
@@ -26,12 +25,10 @@ import pytest
 
 from services.ffmpeg_runner import FFmpegError
 from services.video_chroma import change_video_chroma
-from tests.helpers import bytes_por_pixel, generar_video
+from tests.helpers import bytes_por_pixel, generar_video, hay_ffmpeg, proceso
 
 SUBPROCESS_RUN = "services.ffmpeg_runner.subprocess.run"
 
-hay_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None,
-                                reason="ffmpeg no está instalado")
 
 # modo -> (pix_fmt, perfil de H.264 que elige libx264, bytes por píxel)
 MODOS = {
@@ -39,12 +36,6 @@ MODOS = {
     "4:2:2": ("yuv422p", "High 4:2:2", 2.0),
     "4:2:0": ("yuv420p", "High", 1.5),
 }
-
-
-def _proceso(returncode: int, stderr: str = "") -> subprocess.CompletedProcess:
-    """Resultado falso de subprocess.run con el código indicado."""
-    return subprocess.CompletedProcess(args=[], returncode=returncode,
-                                       stdout="", stderr=stderr)
 
 
 def _stream_de_video(ruta: Path) -> str:
@@ -59,7 +50,7 @@ def _stream_de_video(ruta: Path) -> str:
 # --- Comando (sin ffmpeg) ----------------------------------------------------
 
 @pytest.mark.parametrize("modo", list(MODOS))
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(0))
 def test_comando_igual_en_los_tres_modos_salvo_pix_fmt(mock_run, tmp_path,
                                                        modo):
     """Mismo encoder y mismos ajustes; solo cambia ``-pix_fmt``."""
@@ -77,7 +68,7 @@ def test_comando_igual_en_los_tres_modos_salvo_pix_fmt(mock_run, tmp_path,
     ]
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(0))
 def test_devuelve_la_ruta_como_path(mock_run, tmp_path):
     """Devuelve un Path aunque la salida se pase como str."""
     salida = str(tmp_path / "salida.mp4")
@@ -85,7 +76,7 @@ def test_devuelve_la_ruta_como_path(mock_run, tmp_path):
 
 
 @pytest.mark.parametrize("modo", ["4:1:1", "420", "", "yuv420p"])
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(0))
 def test_modo_invalido_da_value_error_sin_llamar_a_ffmpeg(mock_run, modo):
     """Un modo que no es de los tres -> ValueError y ffmpeg ni se llama."""
     with pytest.raises(ValueError, match="modo de croma no válido"):
@@ -93,7 +84,7 @@ def test_modo_invalido_da_value_error_sin_llamar_a_ffmpeg(mock_run, modo):
     mock_run.assert_not_called()
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(1, "Invalid data found"))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(1, "Invalid data found"))
 def test_lanza_error_si_ffmpeg_falla(mock_run, tmp_path):
     """Código != 0 -> FFmpegError con el modo y el motivo."""
     with pytest.raises(FFmpegError, match="código 1") as info:

@@ -6,8 +6,6 @@ fallaban al principio: tamaño impar y audio 5.1.
 """
 
 import json
-import shutil
-import subprocess
 from pathlib import Path
 from unittest import mock
 
@@ -15,12 +13,10 @@ import pytest
 
 from services.ffmpeg_runner import FFmpegError, run_ffmpeg, run_ffprobe
 from services.video_convert import CODECS, RECORTE_A_PAR, convert_video
-from tests.helpers import generar_video
+from tests.helpers import generar_video, hay_ffmpeg, proceso
 
 SUBPROCESS_RUN = "services.ffmpeg_runner.subprocess.run"
 
-hay_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None,
-                                reason="ffmpeg no está instalado")
 
 # códec -> (argumentos del encoder, audio)
 COMANDOS = {
@@ -39,12 +35,6 @@ FFPROBE = {"vp8": ("vp8", "opus"), "vp9": ("vp9", "opus"),
            "h265": ("hevc", "aac"), "av1": ("av1", "opus")}
 
 
-def _proceso(returncode: int, stderr: str = "") -> subprocess.CompletedProcess:
-    """Resultado falso de subprocess.run con el código indicado."""
-    return subprocess.CompletedProcess(args=[], returncode=returncode,
-                                       stdout="", stderr=stderr)
-
-
 def _pistas(ruta: Path) -> list[dict]:
     """Las pistas del archivo según ffprobe."""
     return json.loads(run_ffprobe(["-v", "error", "-print_format", "json",
@@ -54,7 +44,7 @@ def _pistas(ruta: Path) -> list[dict]:
 # --- Comando (sin ffmpeg) ----------------------------------------------------
 
 @pytest.mark.parametrize("codec", list(COMANDOS))
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(0))
 def test_comando_de_cada_codec(mock_run, tmp_path, codec):
     """Solo cambian el encoder y el audio; el resto es igual."""
     entrada, salida = tmp_path / "entrada", tmp_path / "salida.x"
@@ -70,7 +60,7 @@ def test_comando_de_cada_codec(mock_run, tmp_path, codec):
 
 
 @pytest.mark.parametrize("codec", ["h264", "VP9", ""])
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(0))
 def test_codec_invalido_no_llama_a_ffmpeg(mock_run, codec):
     """Un códec que no está en CODECS -> ValueError."""
     with pytest.raises(ValueError, match="códec no válido"):
@@ -78,7 +68,7 @@ def test_codec_invalido_no_llama_a_ffmpeg(mock_run, codec):
     mock_run.assert_not_called()
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(1, "Unknown encoder"))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(1, "Unknown encoder"))
 def test_error_de_ffmpeg_dice_el_codec(mock_run):
     """Código != 0 -> FFmpegError con el códec y el motivo."""
     with pytest.raises(FFmpegError, match="AV1") as info:

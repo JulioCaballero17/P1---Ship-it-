@@ -16,7 +16,6 @@ Fuentes:
 """
 
 import shutil
-import subprocess
 from pathlib import Path
 from unittest import mock
 
@@ -26,6 +25,7 @@ from PIL import Image
 
 from services.chroma import PIX_FMTS, subsample_chroma
 from services.resize import FFmpegError
+from tests.helpers import proceso
 
 # Marca reutilizable para los tests que necesitan ffmpeg de verdad.
 necesita_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None,
@@ -37,12 +37,6 @@ necesita_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None,
 # tal y como lo ve el módulo que lo usa ("where to patch" en la doc de
 # unittest.mock). El comando que se comprueba es el mismo que en el ex4.
 SUBPROCESS_RUN = "services.ffmpeg_runner.subprocess.run"
-
-
-def _proceso(returncode: int, stderr: str = "") -> subprocess.CompletedProcess:
-    """Crea un resultado falso de subprocess.run con el código indicado."""
-    return subprocess.CompletedProcess(args=[], returncode=returncode,
-                                       stdout="", stderr=stderr)
 
 
 def _rayas(alto: int, ancho: int, horizontales: bool) -> np.ndarray:
@@ -75,7 +69,7 @@ def test_tabla_de_formatos():
                         "4:2:0": "yuv420p"}
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(0))
 @pytest.mark.parametrize("modo, pix_fmt", [
     ("4:4:4", "yuv444p"), ("4:2:2", "yuv422p"), ("4:2:0", "yuv420p"),
 ])
@@ -91,7 +85,7 @@ def test_construye_el_comando_ffmpeg(mock_run, modo, pix_fmt, tmp_path):
                    f"format={pix_fmt},format=rgb24", str(salida)]
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(0))
 def test_devuelve_la_ruta_de_salida(mock_run, tmp_path):
     """Devuelve la ruta de salida como Path (aunque se pase como str)."""
     salida = str(tmp_path / "salida.png")
@@ -108,8 +102,8 @@ def test_modo_invalido_lanza_value_error(mock_run, modo, tmp_path):
 
 
 @mock.patch(SUBPROCESS_RUN,
-            return_value=_proceso(1, "entrada.jpeg: Invalid data found "
-                                     "when processing input"))
+            return_value=proceso(1, "entrada.jpeg: Invalid data found "
+                                    "when processing input"))
 def test_lanza_error_si_ffmpeg_falla(mock_run, tmp_path):
     """Si ffmpeg devuelve != 0 se lanza FFmpegError (la misma excepción de
     services.resize) con el código, el modo y el motivo."""

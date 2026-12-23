@@ -18,7 +18,6 @@ Fuentes:
 
 import json
 import shutil
-import subprocess
 from unittest import mock
 
 import pytest
@@ -26,7 +25,7 @@ import pytest
 from services.ffmpeg_runner import FFmpegError
 from services.video_info import (SinPistaDeVideoError, get_video_info, probe,
                                  summarize)
-from tests.helpers import generar_video
+from tests.helpers import generar_video, proceso
 
 SUBPROCESS_RUN = "services.ffmpeg_runner.subprocess.run"
 
@@ -56,13 +55,6 @@ FFPROBE_BBB = {
                "duration": "20.010667", "size": "2054511",
                "bit_rate": "821366"},
 }
-
-
-def _proceso(returncode: int, stdout: str = "",
-             stderr: str = "") -> subprocess.CompletedProcess:
-    """Resultado falso de subprocess.run."""
-    return subprocess.CompletedProcess(args=[], returncode=returncode,
-                                       stdout=stdout, stderr=stderr)
 
 
 # --- summarize (sin ffprobe) -------------------------------------------------
@@ -194,7 +186,7 @@ def test_duracion_infinita_o_nan_es_none():
 # --- probe (comando, sin ffprobe) --------------------------------------------
 
 @mock.patch(SUBPROCESS_RUN,
-            return_value=_proceso(0, stdout=json.dumps(FFPROBE_BBB)))
+            return_value=proceso(0, stdout=json.dumps(FFPROBE_BBB)))
 def test_probe_comando_y_json(mock_run, tmp_path):
     """Ejecuta ffprobe con -v error -print_format json -show_format
     -show_streams y devuelve el JSON como dict."""
@@ -207,14 +199,14 @@ def test_probe_comando_y_json(mock_run, tmp_path):
 
 
 @mock.patch(SUBPROCESS_RUN,
-            return_value=_proceso(0, stdout=json.dumps(FFPROBE_BBB)))
+            return_value=proceso(0, stdout=json.dumps(FFPROBE_BBB)))
 def test_get_video_info_con_salida_simulada(mock_run, tmp_path):
     """get_video_info = probe + summarize."""
     info = get_video_info(tmp_path / "entrada")
     assert info == summarize(FFPROBE_BBB)
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(
     1, stderr="entrada: Invalid data found when processing input"))
 def test_probe_archivo_ilegible(mock_run, tmp_path):
     """ffprobe falla -> FFmpegError (el router da 400)."""

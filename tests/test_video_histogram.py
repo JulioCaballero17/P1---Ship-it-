@@ -24,8 +24,6 @@ Fuentes:
       https://en.wikipedia.org/wiki/YCbCr#ITU-R_BT.601_conversion
 """
 
-import shutil
-import subprocess
 from pathlib import Path
 from unittest import mock
 
@@ -38,27 +36,19 @@ from services.video_histogram import (ALTO_ESCALA, ALTO_GRAFICA,
                                       ANCHO_VIDEO, FILTRO_HISTOGRAMA,
                                       draw_yuv_histogram)
 from tests.helpers import (ROJO_YUV, cerca, fotograma_gris, generar_video,
-                           generar_video_de_color, picos_yuv,
-                           tamano_del_video, tiene_audio)
+                           generar_video_de_color, hay_ffmpeg, picos_yuv,
+                           proceso, tamano_del_video, tiene_audio)
 
 SUBPROCESS_RUN = "services.ffmpeg_runner.subprocess.run"
 
-hay_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None,
-                                reason="ffmpeg no está instalado")
 
 # Gris #808080 en YUV (BT.601, rango limitado). El rojo, en helpers.py.
 GRIS_YUV = (126, 128, 128)
 
 
-def _proceso(returncode: int, stderr: str = "") -> subprocess.CompletedProcess:
-    """Resultado falso de subprocess.run con el código indicado."""
-    return subprocess.CompletedProcess(args=[], returncode=returncode,
-                                       stdout="", stderr=stderr)
-
-
 # --- Comando (sin ffmpeg) ----------------------------------------------------
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(0))
 def test_comando_exacto(mock_run, tmp_path):
     """El comando completo, tal cual."""
     entrada = tmp_path / "entrada"
@@ -94,14 +84,14 @@ def test_alturas_cuadran_para_hstack():
     assert ANCHO_SALIDA % 2 == 0 and ALTO_SALIDA % 2 == 0
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(0))
 def test_devuelve_la_ruta_como_path(mock_run, tmp_path):
     """Devuelve un Path aunque la salida se pase como str."""
     salida = str(tmp_path / "salida.mp4")
     assert draw_yuv_histogram("entrada", salida) == Path(salida)
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(1, "Invalid data found"))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(1, "Invalid data found"))
 def test_lanza_error_si_ffmpeg_falla(mock_run, tmp_path):
     """Código != 0 -> FFmpegError con el motivo."""
     with pytest.raises(FFmpegError, match="código 1") as info:
