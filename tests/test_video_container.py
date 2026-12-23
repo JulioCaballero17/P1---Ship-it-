@@ -14,7 +14,6 @@ Fuentes:
       https://docs.pytest.org/en/stable/how-to/skipping.html
 """
 
-import shutil
 import subprocess
 from unittest import mock
 
@@ -27,14 +26,11 @@ from services.video_container import (DURACION_S, InicioFueraDelVideoError,
                                       build_container_args,
                                       make_bbb_container)
 from services.video_info import SinPistaDeVideoError, probe
-from tests.helpers import generar_video
+from tests.helpers import generar_video, hay_ffmpeg
 
 SUBPROCESS_RUN = "services.ffmpeg_runner.subprocess.run"
 PROBE = "services.video_container.probe"
 
-hay_ffmpeg = pytest.mark.skipif(
-    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
-    reason="ffmpeg/ffprobe no está instalado")
 
 # Lo mínimo del JSON de ffprobe que mira make_bbb_container.
 PROBE_OK = {"streams": [{"codec_type": "video"}, {"codec_type": "audio"}],

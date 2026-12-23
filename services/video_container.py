@@ -79,6 +79,7 @@ Fuentes:
 """
 
 from pathlib import Path
+from typing import Any
 
 from services.ffmpeg_runner import (FFmpegError, FFmpegTimeoutError,
                                     run_ffmpeg)
@@ -161,6 +162,39 @@ def build_container_args(input_path: str | Path, output_path: str | Path,
     return args
 
 
+def _duracion(datos: dict[str, Any]) -> float | None:
+    """La duración en segundos, o ``None`` si ffprobe no la sabe."""
+    try:
+        return float((datos.get("format") or {}).get("duration"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _comprobar_entrada(input_path: str | Path, start: float) -> None:
+    """Lanza la excepción que toque si de este vídeo no se puede sacar el
+    recorte (ver el ``Raises`` de :func:`make_bbb_container`)."""
+    try:
+        datos = probe(input_path)
+    except FFmpegTimeoutError:
+        raise                       # el worker no responde: no es culpa
+    except FFmpegError as error:    # del archivo
+        raise VideoIlegibleError("ffprobe no puede leer el archivo") \
+            from error
+    tipos = [s.get("codec_type") for s in datos.get("streams") or []]
+    if "video" not in tipos:
+        raise SinPistaDeVideoError("el archivo no tiene ninguna pista de "
+                                   "vídeo")
+    if "audio" not in tipos:
+        raise SinPistaDeAudioError("el vídeo no tiene ninguna pista de "
+                                   "audio")
+
+    # Si ffprobe no sabe la duración, no se comprueba (ffmpeg lo intenta).
+    duracion = _duracion(datos)
+    if duracion is not None and start >= duracion:
+        raise InicioFueraDelVideoError(
+            f"start={start} s está fuera del vídeo (dura {duracion:.3f} s)")
+
+
 def make_bbb_container(input_path: str | Path, output_path: str | Path,
                        start: float = 0) -> Path:
     """Comprueba el vídeo con ffprobe y crea el MP4 de 4 pistas.
@@ -188,30 +222,7 @@ def make_bbb_container(input_path: str | Path, output_path: str | Path,
         SinPistaDeAudioError: Si no tiene pista de audio.
         InicioFueraDelVideoError: Si ``start`` >= duración.
     """
-    try:
-        datos = probe(input_path)
-    except FFmpegTimeoutError:
-        raise                       # el worker no responde: no es culpa
-    except FFmpegError as error:    # del archivo
-        raise VideoIlegibleError("ffprobe no puede leer el archivo") \
-            from error
-    tipos = [s.get("codec_type") for s in datos.get("streams") or []]
-    if "video" not in tipos:
-        raise SinPistaDeVideoError("el archivo no tiene ninguna pista de "
-                                   "vídeo")
-    if "audio" not in tipos:
-        raise SinPistaDeAudioError("el vídeo no tiene ninguna pista de "
-                                   "audio")
-
-    # Si ffprobe no sabe la duración, no se comprueba (ffmpeg lo intenta).
-    try:
-        duracion = float((datos.get("format") or {}).get("duration"))
-    except (TypeError, ValueError):
-        duracion = None
-    if duracion is not None and start >= duracion:
-        raise InicioFueraDelVideoError(
-            f"start={start} s está fuera del vídeo (dura {duracion:.3f} s)")
-
+    _comprobar_entrada(input_path, start)
     run_ffmpeg(build_container_args(input_path, output_path, start),
                context=f"al crear el contenedor {input_path!s} -> "
                        f"{output_path!s} (start={start})")

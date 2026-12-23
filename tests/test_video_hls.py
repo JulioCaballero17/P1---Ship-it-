@@ -1,7 +1,6 @@
 """Tests de services.video_hls (P2, ex5: empaquetado en HLS)."""
 
 import os
-import shutil
 
 import pytest
 
@@ -11,10 +10,7 @@ from services.video_gop import analyze_gop
 from services.video_hls import (MASTER, find_stream_file, get_streams_dir,
                                 list_streams, make_stream, package_hls)
 from services.video_ladder import H264, Ladder, Peldano, encode_ladder
-from tests.helpers import generar_video
-
-hay_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None,
-                                reason="ffmpeg no está instalado")
+from tests.helpers import generar_video, hay_ffmpeg
 
 
 @pytest.fixture

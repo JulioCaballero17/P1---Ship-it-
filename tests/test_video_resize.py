@@ -19,7 +19,6 @@ Fuentes:
 """
 
 import re
-import shutil
 import subprocess
 from pathlib import Path
 from unittest import mock
@@ -28,18 +27,9 @@ import pytest
 
 from services.ffmpeg_runner import FFmpegError
 from services.video_resize import check_video, resize_video
-from tests.helpers import generar_video, tamano_del_video
+from tests.helpers import generar_video, hay_ffmpeg, proceso, tamano_del_video
 
 SUBPROCESS_RUN = "services.ffmpeg_runner.subprocess.run"
-
-hay_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None,
-                                reason="ffmpeg no está instalado")
-
-
-def _proceso(returncode: int, stderr: str = "") -> subprocess.CompletedProcess:
-    """Resultado falso de subprocess.run con el código indicado."""
-    return subprocess.CompletedProcess(args=[], returncode=returncode,
-                                       stdout="", stderr=stderr)
 
 
 def _streams(ruta: Path) -> str:
@@ -57,7 +47,7 @@ def _streams(ruta: Path) -> str:
 
 # --- Comando (sin ffmpeg) ----------------------------------------------------
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(0))
 def test_resize_video_construye_el_comando(mock_run, tmp_path):
     """El comando completo, argumento a argumento."""
     entrada = tmp_path / "entrada"
@@ -74,14 +64,14 @@ def test_resize_video_construye_el_comando(mock_run, tmp_path):
     ]
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(0))
 def test_resize_video_devuelve_la_ruta(mock_run, tmp_path):
     """Devuelve la ruta de salida como Path (aunque se pase como str)."""
     salida = str(tmp_path / "salida.mp4")
     assert resize_video("entrada", salida, 160, 90) == Path(salida)
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(0))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(0))
 def test_check_video_construye_el_comando(mock_run, tmp_path):
     """check_video decodifica 1 fotograma de vídeo y lo tira (-f null)."""
     entrada = tmp_path / "entrada"
@@ -92,7 +82,7 @@ def test_check_video_construye_el_comando(mock_run, tmp_path):
     ]
 
 
-@mock.patch(SUBPROCESS_RUN, return_value=_proceso(1, "Invalid data found"))
+@mock.patch(SUBPROCESS_RUN, return_value=proceso(1, "Invalid data found"))
 def test_resize_video_lanza_error_si_ffmpeg_falla(mock_run, tmp_path):
     """Código != 0 -> FFmpegError con el código, el tamaño y el motivo."""
     with pytest.raises(FFmpegError, match="código 1") as info:

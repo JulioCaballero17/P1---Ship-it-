@@ -94,7 +94,7 @@ datos = json.loads(salida)
 
 | Código | Cuándo |
 |---|---|
-| 400 | Culpa del cliente: archivo vacío, corrupto, o valores imposibles para ese archivo |
+| 400 | Culpa del cliente: archivo vacío, corrupto, o valores imposibles para ese archivo. En `/video`, el mensaje va en la tabla `ERRORES_400` |
 | 413 / 503 | Límites de `app/limites.py` |
 | 422 | Validación automática de FastAPI (falta un campo, fuera de rango) |
 | 500 | ffmpeg falla, no está instalado o el worker no responde |

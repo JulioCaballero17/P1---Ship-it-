@@ -15,7 +15,6 @@ Fuentes:
 
 import json
 import shutil
-import subprocess
 from unittest import mock
 
 import pytest
@@ -23,7 +22,7 @@ import pytest
 from services.ffmpeg_runner import FFmpegError, ffmpeg_work_dir
 from services.video_tracks import (SinPistasError, count_tracks,
                                    summarize_tracks)
-from tests.helpers import generar_video, generar_video_con_audios
+from tests.helpers import generar_video, generar_video_con_audios, proceso
 
 SUBPROCESS_RUN = "services.ffmpeg_runner.subprocess.run"
 
@@ -53,13 +52,6 @@ FFPROBE_CONTENEDOR = {
     ],
     "format": {"nb_streams": 4},
 }
-
-
-def _proceso(returncode: int, stdout: str = "",
-             stderr: str = "") -> subprocess.CompletedProcess:
-    """Resultado falso de subprocess.run."""
-    return subprocess.CompletedProcess(args=[], returncode=returncode,
-                                       stdout=stdout, stderr=stderr)
 
 
 # --- summarize_tracks (sin ffprobe) ------------------------------------------
@@ -135,7 +127,7 @@ def test_count_tracks_llama_a_ffprobe_con_show_streams(tmp_path):
     """Usa el mismo probe del ex4: ffprobe en JSON con -show_streams."""
     salida = json.dumps(FFPROBE_CONTENEDOR)
     with mock.patch(SUBPROCESS_RUN,
-                    return_value=_proceso(0, stdout=salida)) as run:
+                    return_value=proceso(0, stdout=salida)) as run:
         resultado = count_tracks(tmp_path / "entrada")
     comando = run.call_args.args[0]
     assert comando[0] == "ffprobe"
@@ -148,7 +140,7 @@ def test_count_tracks_llama_a_ffprobe_con_show_streams(tmp_path):
 def test_count_tracks_propaga_el_error_de_ffprobe(tmp_path):
     """ffprobe falla -> FFmpegError (el router da 400)."""
     with mock.patch(SUBPROCESS_RUN,
-                    return_value=_proceso(1, stderr="Invalid data")):
+                    return_value=proceso(1, stderr="Invalid data")):
         with pytest.raises(FFmpegError):
             count_tracks(tmp_path / "entrada")
 

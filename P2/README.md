@@ -11,3 +11,4 @@ Entrega de la P2, un ejercicio por carpeta.
 | [5 – Stream it](ex5/README.md) | a video or GIF of the player switching quality |
 | [6 – GUI](ex6/README.md) | a working demo |
 | [7 – La IA escribe y la IA revisa](ex7/README.md) | link to the PR with the AI review + your justified decision |
+| [8 – Refactor con IA](ex8/README.md) | `git diff --stat` + a metrics table |
