@@ -105,10 +105,11 @@ def test_real_guarda_el_stream_y_borra_los_viejos(streams, tmp_path):
     entrada = tmp_path / "entrada"
     entrada.write_bytes(generar_video(128, 96))
     stream = make_stream(entrada)
+    trozo = find_stream_file(stream["id"], "96p/seg_000.ts")
     assert stream["renditions"] == [
-        {"name": "96p", "height": 96, "target_kbps": 350}]
+        {"name": "96p", "height": 96, "target_kbps": 350,
+         "size_bytes": trozo.stat().st_size}]
     assert list_streams() == [stream["id"], *reversed(viejos[1:])]
-    assert find_stream_file(stream["id"], "96p/seg_000.ts") is not None
 
 
 def test_si_falla_no_deja_restos(streams, tmp_path, monkeypatch):
