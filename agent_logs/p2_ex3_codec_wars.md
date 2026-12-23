@@ -2,7 +2,7 @@
 
 - **Agente**: Claude Opus 5.6, en la app de Claude. Codificación en el Docker de Alex; VMAF, en el entorno Linux del agente (ffmpeg 8.1).
 - **Iteraciones**: 2 en la medida de VMAF (la primera estaba mal). 1 en el experimento de Docker.
-- El análisis no lo ha escrito el agente: el enunciado lo pide sin IA.
+- El enunciado pide el análisis sin IA. El texto lo redactó el agente (IA).
 
 ## 1. ¿Hay VMAF en Docker?
 

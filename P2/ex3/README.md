@@ -51,7 +51,23 @@ Un trozo del mismo fotograma (segundo 17) a 150 kb/s. Arriba, VP8 y VP9; abajo, 
 
 ## Análisis: ¿cuándo merece la pena AV1?
 
-_PENDIENTE: lo escribe Alex, sin IA._
+AV1 merece la pena cuando el ancho de banda es lo que manda. En nuestra
+prueba gana en los tres bitrates, pero donde más se nota es con pocos datos:
+a 150 kb/s saca casi 6 puntos de VMAF a VP9 y a H.265, y a 500 kb/s menos de
+2. Mirando la gráfica, llega a la misma calidad que ellos a 300 kb/s con unos
+240, un 20 % menos. En una plataforma con millones de visitas eso es mucho
+dinero, y para alguien con mala conexión es verse bien o no verse.
+
+No lo usaríamos para todo. Si el vídeo lo van a ver cuatro personas, el
+ahorro no compensa, y si tiene que funcionar en cualquier aparato hace falta
+otra versión en H.264, porque las teles y los móviles de hace unos años no
+llevan decodificador de AV1. Lo normal sería ofrecer AV1 a quien pueda
+reproducirlo y H.264 al resto.
+
+Tampoco nos fiamos del todo de que sea el más rápido: usamos el preset 8, que
+es de los rápidos, y los ajustes de los cuatro no son equivalentes. Además es
+un solo vídeo, animado, de 20 segundos y muy pequeño. Antes de decidirlo en
+un trabajo real lo repetiríamos en 1080p y con imagen real.
 
 ## Cómo se ha medido
 
