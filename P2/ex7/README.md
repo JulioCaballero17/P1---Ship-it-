@@ -4,6 +4,7 @@
 
 | Qué se entrega | Dónde está |
 |---|---|
+| Issue | [#24](https://github.com/JulioCaballero17/P1---Ship-it-/issues/24) |
 | PR con la revisión de la IA | [PR en el fork](https://github.com/alexcarrascal99/P1---Ship-it-/pull/1) |
 | El mismo PR en este repo | [#22](https://github.com/JulioCaballero17/P1---Ship-it-/pull/22) |
 | Decisión | [Más abajo](#decisión) |
@@ -13,6 +14,8 @@
 La función mide el volumen de un vídeo (LUFS, rango y pico real) y lo lleva al de las plataformas de streaming, −14 LUFS, sin recodificar la imagen. La escribió Claude y la revisó CodeRabbit.
 
 La revisión está en un fork porque CodeRabbit solo lo puede instalar el dueño del repo, que es Julio. Tampoco saltó sola: en repos con menos de 10 estrellas hay que pedirla a mano.
+
+El orden no fue el ideal: el encargo se le dio al agente en el chat, y el issue se publicó después de abrir el PR.
 
 ## Decisión
 

@@ -21,7 +21,7 @@ Un fallo encontrado antes del PR: con un 5.1, mezclar a estéreo después de nor
 3. Fork de Alex con CodeRabbit y el mismo commit (2d05387). Dice que no revisa solo por tener menos de 10 estrellas.
 4. Alex pulsa «Trigger review»: cinco comentarios.
 
-Otro error del agente: dio por hecho que el issue sería el #22, y ese número era el del propio PR.
+Otro error del agente: dio por hecho que el issue sería el #22, y ese número era el del propio PR. El issue es el #24, y se publicó después.
 
 ## 3. Reproducir cada aviso
 
