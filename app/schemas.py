@@ -70,6 +70,16 @@ class YUVOut(BaseModel):
                                  "da 255.5).")
 
 
+class VideoCodec(str, Enum):
+    """Códec de salida de ``POST /video/convert`` (P2, ex2). Los valores
+    son las claves de ``services.video_convert.CODECS``."""
+
+    VP8 = "vp8"
+    VP9 = "vp9"
+    H265 = "h265"
+    AV1 = "av1"
+
+
 class ChromaMode(str, Enum):
     """Modo de submuestreo de croma de ``POST /image/chroma``.
 

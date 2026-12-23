@@ -5,3 +5,4 @@ Entrega de la P2, un ejercicio por carpeta.
 | Ejercicio | Se entrega |
 |---|---|
 | [1 – Subir de nivel al agente](ex1/README.md) | the improved setup + the log of its first task |
+| [2 – Conversor de códecs](ex2/README.md) | endpoint + what the agent did and what you had to fix |
